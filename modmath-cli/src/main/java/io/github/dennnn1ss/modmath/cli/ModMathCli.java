@@ -1,0 +1,257 @@
+package io.github.dennnn1ss.modmath.cli;
+
+import io.github.dennnn1ss.modmath.core.LinearSystems;
+import io.github.dennnn1ss.modmath.core.ModInt;
+import io.github.dennnn1ss.modmath.core.ModIntException;
+import io.github.dennnn1ss.modmath.core.NumberTheory;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Command-line access to the modular arithmetic library. */
+public final class ModMathCli {
+    private static final String HELP = """
+            Usage: modmath [--json] <command> <arguments>
+
+              normalize|inverse value mod
+              add|sub|mul|div|pow op1 op2 mod
+              gcd|egcd a b
+              linear a b mod
+              linear-system coefficients constants mod
+              crt remainders moduli
+              crt-generalized remainders moduli
+              batch file|-
+              help
+
+            CRT arguments are comma-separated integers, for example
+            crt-generalized 2,5 6,9
+            Separate matrix rows with semicolons, for example
+            linear-system '1,2;3,4' '5,6' 7
+
+            Batch reads a JSON array of {"command":"add","args":["1","2","7"]}
+            operations from a UTF-8 file or stdin. Batch output is always JSON.
+            """;
+
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+
+    private record Calculation(Object value, String display) {}
+    private record ResultEnvelope(Object result) {}
+    private record ErrorEnvelope(String error) {}
+    private record SystemResult(String status, List<BigInteger> particular, List<List<BigInteger>> basis) {}
+
+    private ModMathCli() {}
+
+    public static void main(String[] args) {
+        int exitCode = run(args, System.out, System.err);
+        if (exitCode != 0) {
+            System.exit(exitCode);
+        }
+    }
+
+    /** Returns zero on success and two for invalid input. */
+    public static int run(String[] args, PrintStream out, PrintStream err) {
+        return run(args, System.in, out, err);
+    }
+
+    /** Runs a command using the supplied input stream for batch input. */
+    public static int run(String[] args, InputStream in, PrintStream out, PrintStream err) {
+        if (args.length == 0 || (args.length == 1
+                && (args[0].equals("help") || args[0].equals("--help") || args[0].equals("-h")))) {
+            out.print(HELP);
+            return 0;
+        }
+        if (args[0].equals("batch")) {
+            return batch(args, in, out);
+        }
+        boolean json = args[0].equals("--json");
+        String[] command = json ? Arrays.copyOfRange(args, 1, args.length) : args;
+        try {
+            Calculation result = calculate(command);
+            out.println(json ? JSON.writeValueAsString(new ResultEnvelope(result.value())) : result.display());
+            return 0;
+        } catch (IllegalArgumentException | ModIntException exception) {
+            if (json) {
+                out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
+            } else {
+                err.println("Error: " + exception.getMessage());
+                err.print(HELP);
+            }
+            return 2;
+        }
+    }
+
+    private static Calculation calculate(String[] args) {
+        if (args.length == 0) {
+            throw new IllegalArgumentException("Expected a command");
+        }
+        return switch (args[0]) {
+            case "normalize", "inverse" -> unary(args);
+            case "add", "sub", "mul", "div", "pow" -> binary(args);
+            case "gcd", "egcd" -> gcd(args);
+            case "linear" -> linear(args);
+            case "linear-system" -> linearSystem(args);
+            case "crt", "crt-generalized" -> crt(args);
+            default -> throw new IllegalArgumentException("Unknown command: " + args[0]);
+        };
+    }
+
+    private static int batch(String[] args, InputStream in, PrintStream out) {
+        try {
+            requireArguments(args, 1);
+            // Reading bytes leaves caller-owned stdin open.
+            byte[] bytes = args[1].equals("-") ? in.readAllBytes() : Files.readAllBytes(Path.of(args[1]));
+            String input = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            if (input.startsWith("\uFEFF")) {
+                input = input.substring(1);
+            }
+            JsonNode operations = JSON.readTree(input);
+            if (operations == null || !operations.isArray()) {
+                throw new IllegalArgumentException("Batch input must be a JSON array");
+            }
+            List<Object> results = new ArrayList<>();
+            int exitCode = 0;
+            for (JsonNode operation : operations) {
+                try {
+                    Calculation result = calculate(batchCommand(operation));
+                    results.add(new ResultEnvelope(result.value()));
+                } catch (IllegalArgumentException | ModIntException exception) {
+                    results.add(new ErrorEnvelope(exception.getMessage()));
+                    exitCode = 2;
+                }
+            }
+            out.println(JSON.writeValueAsString(results));
+            return exitCode;
+        } catch (IOException | JacksonException exception) {
+            out.println(JSON.writeValueAsString(new ErrorEnvelope("Could not read batch JSON")));
+            return 2;
+        } catch (IllegalArgumentException exception) {
+            out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
+            return 2;
+        }
+    }
+
+    private static String[] batchCommand(JsonNode operation) {
+        if (!operation.isObject() || operation.size() != 2 || operation.get("command") == null
+                || !operation.get("command").isTextual() || operation.get("args") == null
+                || !operation.get("args").isArray()) {
+            throw new IllegalArgumentException("Each batch item must contain a command string and an args array");
+        }
+        List<String> command = new ArrayList<>();
+        command.add(operation.get("command").textValue());
+        for (JsonNode argument : operation.get("args")) {
+            if (!argument.isTextual()) {
+                throw new IllegalArgumentException("Batch arguments must be strings");
+            }
+            command.add(argument.textValue());
+        }
+        return command.toArray(String[]::new);
+    }
+
+    private static Calculation unary(String[] args) {
+        requireArguments(args, 2);
+        ModInt value = new ModInt(number(args[1]), number(args[2]));
+        BigInteger result = (args[0].equals("inverse") ? value.inverse() : value).value();
+        return new Calculation(result, result.toString());
+    }
+
+    private static Calculation binary(String[] args) {
+        requireArguments(args, 3);
+        ModInt value = new ModInt(number(args[1]), number(args[3]));
+        BigInteger operand = number(args[2]);
+        ModInt result = switch (args[0]) {
+            case "add" -> value.add(operand);
+            case "sub" -> value.subtract(operand);
+            case "mul" -> value.multiply(operand);
+            case "div" -> value.divide(operand);
+            case "pow" -> value.pow(operand);
+            default -> throw new IllegalArgumentException("Unknown operation");
+        };
+        return new Calculation(result.value(), result.value().toString());
+    }
+
+    private static Calculation gcd(String[] args) {
+        requireArguments(args, 2);
+        BigInteger a = number(args[1]);
+        BigInteger b = number(args[2]);
+        if (args[0].equals("gcd")) {
+            BigInteger result = ModInt.gcd(a, b);
+            return new Calculation(result, result.toString());
+        }
+        var result = ModInt.egcd(a, b);
+        return new Calculation(result, "gcd=" + result.gcd() + " x=" + result.x() + " y=" + result.y());
+    }
+
+    private static Calculation linear(String[] args) {
+        requireArguments(args, 3);
+        return formatSolution(NumberTheory.solveLinearCongruence(
+                number(args[1]), number(args[2]), number(args[3])));
+    }
+
+    private static Calculation linearSystem(String[] args) {
+        requireArguments(args, 3);
+        List<List<BigInteger>> coefficients = Arrays.stream(args[1].split(";", -1))
+                .map(ModMathCli::numbers).toList();
+        var solution = LinearSystems.solve(coefficients, numbers(args[2]), number(args[3]));
+        var value = new SystemResult(solution.status().name().toLowerCase(Locale.ROOT),
+                solution.particular(), solution.basis());
+        String display = switch (solution.status()) {
+            case UNIQUE -> "unique solution: " + solution.particular();
+            case MULTIPLE -> "multiple solutions: particular=" + solution.particular() + " basis=" + solution.basis();
+            case INCONSISTENT -> "no solution";
+        };
+        return new Calculation(value, display);
+    }
+
+    private static Calculation crt(String[] args) {
+        requireArguments(args, 2);
+        List<BigInteger> remainders = numbers(args[1]);
+        List<BigInteger> moduli = numbers(args[2]);
+        if (args[0].equals("crt-generalized")) {
+            return formatSolution(NumberTheory.solveChineseRemainder(remainders, moduli));
+        }
+        BigInteger remainder = NumberTheory.chineseRemainderTheorem(remainders, moduli);
+        BigInteger period = moduli.stream().reduce(BigInteger.ONE, BigInteger::multiply);
+        return formatSolution(Optional.of(new NumberTheory.CongruenceSolution(remainder, period)));
+    }
+
+    private static Calculation formatSolution(Optional<NumberTheory.CongruenceSolution> solution) {
+        String display = solution.map(value -> "x = " + value.remainder() + " (mod " + value.period() + ")")
+                .orElse("no solution");
+        return new Calculation(solution.orElse(null), display);
+    }
+
+    private static void requireArguments(String[] args, int count) {
+        if (args.length != count + 1) {
+            throw new IllegalArgumentException(args[0] + " expects " + count + " arguments");
+        }
+    }
+
+    private static BigInteger number(String value) {
+        try {
+            return new BigInteger(value.trim());
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Invalid integer: " + value);
+        }
+    }
+
+    private static List<BigInteger> numbers(String values) {
+        return Arrays.stream(values.split(",", -1)).map(ModMathCli::number).toList();
+    }
+}

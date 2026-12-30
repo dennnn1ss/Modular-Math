@@ -21,3 +21,5 @@ jobs:
           cache: maven
       - name: Build and test
         run: ./mvnw --batch-mode --no-transfer-progress verify
+      - name: Smoke-test packaged API and CLI
+        run: bash .github/scripts/smoke-test.sh

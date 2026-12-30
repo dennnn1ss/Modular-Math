@@ -1,0 +1,99 @@
+package io.github.dennnn1ss.modmath.core;
+
+import java.math.BigInteger;
+import java.util.List;
+import java.util.Optional;
+
+public final class NumberTheory {
+    private NumberTheory() {}
+
+    public record CongruenceSolution(BigInteger remainder, BigInteger period) {}
+
+    /**
+     * Solves ax ≡ b (mod modulus). When a solution exists, every solution is
+     * congruent to the returned remainder modulo the returned period.
+     */
+    public static Optional<CongruenceSolution> solveLinearCongruence(BigInteger a, BigInteger b,
+                                                                    BigInteger modulus) {
+        if (modulus.compareTo(BigInteger.ONE) <= 0) {
+            throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
+        }
+        var bezout = ModInt.egcd(a, modulus);
+        BigInteger[] quotientAndRemainder = b.divideAndRemainder(bezout.gcd());
+        if (quotientAndRemainder[1].signum() != 0) {
+            return Optional.empty();
+        }
+        BigInteger period = modulus.divide(bezout.gcd());
+        BigInteger remainder = bezout.x().multiply(quotientAndRemainder[0]).mod(period);
+        return Optional.of(new CongruenceSolution(remainder, period));
+    }
+
+    /**
+     * Solves simultaneous congruences with arbitrary moduli greater than one.
+     * Returns an empty result when the congruences are incompatible.
+     */
+    public static Optional<CongruenceSolution> solveChineseRemainder(List<BigInteger> remainders,
+                                                                      List<BigInteger> moduli) {
+        if (remainders == null || moduli == null || remainders.size() != moduli.size()) {
+            throw new IllegalArgumentException("Remainders and moduli lists must have the same length");
+        }
+        if (moduli.isEmpty()) {
+            throw new IllegalArgumentException("Moduli list cannot be empty");
+        }
+        for (int i = 0; i < moduli.size(); i++) {
+            BigInteger modulus = moduli.get(i);
+            if (modulus == null || modulus.compareTo(BigInteger.ONE) <= 0) {
+                throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
+            }
+            if (remainders.get(i) == null) {
+                throw new IllegalArgumentException("Remainders cannot contain null");
+            }
+        }
+
+        BigInteger remainder = remainders.get(0).mod(moduli.get(0));
+        BigInteger period = moduli.get(0);
+        for (int i = 1; i < moduli.size(); i++) {
+            // Write x = remainder + period * k and solve for k modulo the next modulus.
+            var step = solveLinearCongruence(period, remainders.get(i).subtract(remainder), moduli.get(i));
+            if (step.isEmpty()) {
+                return Optional.empty();
+            }
+            remainder = remainder.add(period.multiply(step.get().remainder()));
+            period = period.multiply(step.get().period());
+            remainder = remainder.mod(period);
+        }
+        return Optional.of(new CongruenceSolution(remainder, period));
+    }
+
+    /** Solves simultaneous congruences with pairwise coprime moduli. */
+    public static BigInteger chineseRemainderTheorem(List<BigInteger> remainders, List<BigInteger> moduli) {
+        if (remainders.size() != moduli.size()) {
+            throw new IllegalArgumentException("Remainders and moduli lists must have the same length");
+        }
+        if (moduli.isEmpty()) {
+            throw new IllegalArgumentException("Moduli list cannot be empty");
+        }
+        BigInteger totalModulus = BigInteger.ONE;
+        for (int i = 0; i < moduli.size(); i++) {
+            BigInteger modulus = moduli.get(i);
+            if (modulus.compareTo(BigInteger.ONE) <= 0) {
+                throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
+            }
+            for (int j = 0; j < i; j++) {
+                if (!modulus.gcd(moduli.get(j)).equals(BigInteger.ONE)) {
+                    throw new IllegalArgumentException("Moduli must be pairwise coprime, but gcd("
+                            + moduli.get(j) + ", " + modulus + ") != 1");
+                }
+            }
+            totalModulus = totalModulus.multiply(modulus);
+        }
+        BigInteger result = BigInteger.ZERO;
+        for (int i = 0; i < moduli.size(); i++) {
+            BigInteger modulus = moduli.get(i);
+            BigInteger partialModulus = totalModulus.divide(modulus);
+            BigInteger inverse = partialModulus.modInverse(modulus);
+            result = result.add(remainders.get(i).multiply(partialModulus).multiply(inverse));
+        }
+        return result.mod(totalModulus);
+    }
+}
