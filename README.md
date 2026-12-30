@@ -2,7 +2,13 @@
 
 [![Java CI](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml/badge.svg)](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml)
 
-modMath is a Java library for modular arithmetic, the Chinese remainder theorem, and the classical Caesar, Affine, and Vigenère ciphers. A Spring Boot application exposes the same operations over HTTP. The math library uses `BigInteger` and is independent of Spring. The classical ciphers are intended for learning.
+modMath provides modular arithmetic, linear congruences, the Chinese remainder theorem, and the classical Caesar, Affine, and Vigenère ciphers. The math library uses `BigInteger` and is independent of Spring. The classical ciphers are intended for learning.
+
+| Maven module | Purpose |
+| --- | --- |
+| `modmath-core` | Reusable Java library for modular arithmetic, number theory, and classical ciphers |
+| `modmath-api` | Spring Boot REST API with Swagger UI and OpenAPI |
+| `modmath-cli` | Standalone command-line calculator for modular arithmetic and congruences |
 
 ## Build and run
 
@@ -12,12 +18,35 @@ Install JDK 21 or later. The included Maven Wrapper downloads Maven on first use
 git clone https://github.com/dennnn1ss/Modular-Math.git
 cd Modular-Math
 ./mvnw verify
-./mvnw spring-boot:run
+java -jar modmath-api/target/modmath-api-1.0.0-SNAPSHOT.jar
 ```
 
-On Windows PowerShell, use `./mvnw.cmd verify` and `./mvnw.cmd spring-boot:run`. To start the packaged application after `verify`, run `java -jar target/modmath-1.0.0-SNAPSHOT.jar`.
+On Windows PowerShell, use `./mvnw.cmd verify`. The same `java -jar` command starts the API.
+
+## Command line
+
+After building from the project root, run the CLI directly with Java.
+
+```sh
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar help
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar inverse 3 7
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar linear 6 8 14
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar crt-generalized '2,5' '6,9'
+```
+
+Incompatible congruences print `no solution`. Invalid arguments print an error to stderr and return exit code 2.
 
 ## Java library
+
+Run `./mvnw install` from the project root, or `./mvnw.cmd install` on Windows, to make the snapshot available in your local Maven repository. Then add the dependency to your project's POM.
+
+```xml
+<dependency>
+    <groupId>io.github.dennnn1ss</groupId>
+    <artifactId>modmath-core</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+</dependency>
+```
 
 ```java
 import io.github.dennnn1ss.modmath.core.ModInt;
