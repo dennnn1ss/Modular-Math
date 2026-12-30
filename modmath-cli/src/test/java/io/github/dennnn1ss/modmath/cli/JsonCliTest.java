@@ -2,16 +2,22 @@ package io.github.dennnn1ss.modmath.cli;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -121,5 +127,90 @@ class JsonCliTest {
         Result missingArg = run("", "batch");
         assertEquals(2, missingArg.exitCode());
         assertTrue(JSON.readTree(missingArg.output()).get("error").isTextual());
+    }
+
+    @Test
+    void rejectsLateMalformedInputWithoutPublishingPartialResults() {
+        String prefix = "[" + "{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]},".repeat(1_000);
+        for (String suffix : new String[]{"", "{", "{\"command\":\"gcd\",\"command\":\"add\",\"args\":[]}]",
+                "{\"command\":\"gcd\",\"args\":[]}] []"}) {
+            assertJson("{\"error\":\"Could not read batch JSON\"}", run(prefix + suffix, "batch", "-"), 2);
+        }
+
+        byte[] validPrefix = prefix.getBytes(StandardCharsets.UTF_8);
+        byte[] invalidUtf8 = java.util.Arrays.copyOf(validPrefix, validPrefix.length + 2);
+        invalidUtf8[validPrefix.length] = (byte) 0xc3;
+        invalidUtf8[validPrefix.length + 1] = (byte) 0x28;
+        var stdout = new ByteArrayOutputStream();
+        try (var out = new PrintStream(stdout, true, StandardCharsets.UTF_8)) {
+            assertEquals(2, ModMathCli.run(new String[]{"batch", "-"},
+                    new ByteArrayInputStream(invalidUtf8), out, out));
+        }
+        assertEquals("{\"error\":\"Could not read batch JSON\"}", stdout.toString(StandardCharsets.UTF_8).trim());
+    }
+
+    @Test
+    void streamsManyBatchItemsWithoutReadingAllBytesOrClosingCallerStreams() throws NoSuchAlgorithmException {
+        int count = 20_000;
+        byte[] item = "{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]},".getBytes(StandardCharsets.UTF_8);
+        class GeneratedInput extends InputStream {
+            int position;
+            boolean closed;
+
+            @Override
+            public int read() {
+                if (position == 0) {
+                    position++;
+                    return '[';
+                }
+                int offset = position - 1;
+                if (offset < count * item.length) {
+                    position++;
+                    if (offset == count * item.length - 1) {
+                        return ']';
+                    }
+                    return item[offset % item.length] & 0xff;
+                }
+                return -1;
+            }
+
+            @Override
+            public byte[] readAllBytes() {
+                throw new AssertionError("Batch must read incrementally");
+            }
+
+            @Override
+            public void close() {
+                closed = true;
+            }
+        }
+        class TrackingOutput extends PrintStream {
+            boolean closed;
+            TrackingOutput(OutputStream output) {
+                super(output, true, StandardCharsets.UTF_8);
+            }
+
+            @Override
+            public void close() {
+                closed = true;
+                super.close();
+            }
+        }
+        var input = new GeneratedInput();
+        var actual = MessageDigest.getInstance("SHA-256");
+        var output = new TrackingOutput(new DigestOutputStream(OutputStream.nullOutputStream(), actual));
+        assertEquals(0, ModMathCli.run(new String[]{"batch", "-"}, input, output, output));
+        assertFalse(input.closed);
+        assertFalse(output.closed);
+
+        var expected = MessageDigest.getInstance("SHA-256");
+        expected.update((byte) '[');
+        byte[] result = "{\"result\":4}".getBytes(StandardCharsets.UTF_8);
+        for (int index = 0; index < count; index++) {
+            expected.update(result);
+            expected.update((byte) (index == count - 1 ? ']' : ','));
+        }
+        expected.update(System.lineSeparator().getBytes(StandardCharsets.UTF_8));
+        assertArrayEquals(expected.digest(), actual.digest());
     }
 }

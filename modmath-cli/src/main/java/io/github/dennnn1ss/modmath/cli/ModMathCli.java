@@ -4,11 +4,14 @@ import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.ModIntException;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
+import java.io.BufferedWriter;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.io.PushbackReader;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,9 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Command-line access to the modular arithmetic library. */
@@ -50,6 +55,8 @@ public final class ModMathCli {
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final ObjectReader BATCH_ITEM_READER = JSON.reader()
+            .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private record Calculation(Object value, String display) {}
     private record ResultEnvelope(Object result) {}
@@ -113,30 +120,35 @@ public final class ModMathCli {
     }
 
     private static int batch(String[] args, InputStream in, PrintStream out) {
+        Path spool = null;
         try {
             requireArguments(args, 1);
-            // Reading bytes leaves caller-owned stdin open.
-            byte[] bytes = args[1].equals("-") ? in.readAllBytes() : Files.readAllBytes(Path.of(args[1]));
-            String input = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            if (input.startsWith("\uFEFF")) {
-                input = input.substring(1);
-            }
-            JsonNode operations = JSON.readTree(input);
-            if (operations == null || !operations.isArray()) {
-                throw new IllegalArgumentException("Batch input must be a JSON array");
-            }
-            List<Object> results = new ArrayList<>();
-            int exitCode = 0;
-            for (JsonNode operation : operations) {
-                try {
-                    Calculation result = calculate(batchCommand(operation));
-                    results.add(new ResultEnvelope(result.value()));
-                } catch (IllegalArgumentException | ModIntException exception) {
-                    results.add(new ErrorEnvelope(exception.getMessage()));
-                    exitCode = 2;
+            spool = Files.createTempFile("modmath-batch-", ".json");
+            InputStream source = args[1].equals("-") ? new FilterInputStream(in) {
+                @Override
+                public void close() {
+                    // The caller owns stdin.
+                }
+            } : Files.newInputStream(Path.of(args[1]));
+            int exitCode;
+            try (var reader = new PushbackReader(new InputStreamReader(source, StandardCharsets.UTF_8.newDecoder()), 1);
+                 var writer = Files.newBufferedWriter(spool, StandardCharsets.UTF_8)) {
+                int first = reader.read();
+                if (first != -1 && first != '\uFEFF') {
+                    reader.unread(first);
+                }
+                try (var parser = JSON.createParser(reader)) {
+                    if (parser.nextToken() != JsonToken.START_ARRAY) {
+                        throw new IllegalArgumentException("Batch input must be a JSON array");
+                    }
+                    exitCode = writeBatchResults(parser, writer);
+                    if (parser.nextToken() != null) {
+                        throw new IllegalArgumentException("Could not read batch JSON");
+                    }
                 }
             }
-            out.println(JSON.writeValueAsString(results));
+            Files.copy(spool, out);
+            out.println();
             return exitCode;
         } catch (IOException | JacksonException exception) {
             out.println(JSON.writeValueAsString(new ErrorEnvelope("Could not read batch JSON")));
@@ -144,7 +156,44 @@ public final class ModMathCli {
         } catch (IllegalArgumentException exception) {
             out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
             return 2;
+        } finally {
+            if (spool != null) {
+                try {
+                    Files.deleteIfExists(spool);
+                } catch (IOException exception) {
+                    spool.toFile().deleteOnExit();
+                }
+            }
         }
+    }
+
+    private static int writeBatchResults(tools.jackson.core.JsonParser parser, BufferedWriter writer)
+            throws IOException {
+        int exitCode = 0;
+        boolean first = true;
+        writer.write('[');
+        JsonToken token;
+        while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
+            if (token == null) {
+                throw new IllegalArgumentException("Could not read batch JSON");
+            }
+            JsonNode operation = BATCH_ITEM_READER.readTree(parser);
+            Object result;
+            try {
+                Calculation calculation = calculate(batchCommand(operation));
+                result = new ResultEnvelope(calculation.value());
+            } catch (IllegalArgumentException | ModIntException exception) {
+                result = new ErrorEnvelope(exception.getMessage());
+                exitCode = 2;
+            }
+            if (!first) {
+                writer.write(',');
+            }
+            writer.write(JSON.writeValueAsString(result));
+            first = false;
+        }
+        writer.write(']');
+        return exitCode;
     }
 
     private static String[] batchCommand(JsonNode operation) {
