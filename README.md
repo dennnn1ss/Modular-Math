@@ -138,7 +138,9 @@ The generalized CRT endpoint accepts moduli that share factors. For
 
 The linear system endpoint solves `A × x ≡ b` for a prime modulus. Each row
 of `coefficients` is one equation and has one corresponding entry in
-`constants`. The Java entry point is `LinearSystems.solve`.
+`constants`. The HTTP endpoint accepts up to 128 rows and 128 columns and
+returns HTTP 400 for larger matrices. The Java entry point is
+`LinearSystems.solve`.
 
 ```sh
 curl -H 'Content-Type: application/json' \

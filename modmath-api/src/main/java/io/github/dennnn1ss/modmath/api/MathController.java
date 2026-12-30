@@ -13,6 +13,8 @@ import static io.github.dennnn1ss.modmath.api.ApiModels.*;
 
 @RestController
 public class MathController {
+    private static final int MAX_LINEAR_SYSTEM_DIMENSION = 128;
+
     @PostMapping("/op/add")
     public ModMathResponse add(@Valid @RequestBody Operation data) {
         return response(new ModInt(data.op1(), data.mod()).add(data.op2()));
@@ -80,6 +82,11 @@ public class MathController {
 
     @PostMapping("/op/linear-system")
     public LinearSystemResponse linearSystem(@Valid @RequestBody LinearSystemRequest data) {
+        if (data.coefficients().size() > MAX_LINEAR_SYSTEM_DIMENSION
+                || data.coefficients().stream().anyMatch(row -> row.size() > MAX_LINEAR_SYSTEM_DIMENSION)) {
+            throw new IllegalArgumentException("Linear system must have at most "
+                    + MAX_LINEAR_SYSTEM_DIMENSION + " rows and columns");
+        }
         var solution = LinearSystems.solve(data.coefficients(), data.constants(), data.mod());
         return new LinearSystemResponse(solution.status().name().toLowerCase(Locale.ROOT),
                 solution.particular(), solution.basis());
