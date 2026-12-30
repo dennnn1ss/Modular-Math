@@ -2,9 +2,31 @@ package io.github.dennnn1ss.modmath.core;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.Optional;
 
 public final class NumberTheory {
     private NumberTheory() {}
+
+    public record CongruenceSolution(BigInteger remainder, BigInteger period) {}
+
+    /**
+     * Solves ax ≡ b (mod modulus). When a solution exists, every solution is
+     * congruent to the returned remainder modulo the returned period.
+     */
+    public static Optional<CongruenceSolution> solveLinearCongruence(BigInteger a, BigInteger b,
+                                                                    BigInteger modulus) {
+        if (modulus.compareTo(BigInteger.ONE) <= 0) {
+            throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
+        }
+        var bezout = ModInt.egcd(a, modulus);
+        BigInteger[] quotientAndRemainder = b.divideAndRemainder(bezout.gcd());
+        if (quotientAndRemainder[1].signum() != 0) {
+            return Optional.empty();
+        }
+        BigInteger period = modulus.divide(bezout.gcd());
+        BigInteger remainder = bezout.x().multiply(quotientAndRemainder[0]).mod(period);
+        return Optional.of(new CongruenceSolution(remainder, period));
+    }
 
     /** Solves simultaneous congruences with pairwise coprime moduli. */
     public static BigInteger chineseRemainderTheorem(List<BigInteger> remainders, List<BigInteger> moduli) {

@@ -7,6 +7,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -45,6 +46,23 @@ class ApiTest {
                         .content("{\"remainders\":[2,3,2],\"moduli\":[3,5,7]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.result").value(23))
                 .andExpect(jsonPath("$.modulus").value(105));
+    }
+
+    @Test
+    void solvesLinearCongruences() throws Exception {
+        String path = "/op/linear-congruence";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"a\":6,\"b\":8,\"mod\":14}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.solution.remainder").value(6))
+                .andExpect(jsonPath("$.solution.period").value(7));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"a\":2,\"b\":1,\"mod\":4}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.solution").value(nullValue()));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"a\":2,\"b\":1,\"mod\":1}"))
+                .andExpect(status().isUnprocessableContent());
     }
 
     @Test

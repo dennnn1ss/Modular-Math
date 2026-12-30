@@ -1,5 +1,6 @@
 package io.github.dennnn1ss.modmath.api;
 
+import io.github.dennnn1ss.modmath.core.NumberTheory.CongruenceSolution;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigInteger;
@@ -15,6 +16,8 @@ public final class ApiModels {
     public record IntOperation(@NotNull BigInteger op1, @NotNull BigInteger op2) {}
     public record CRTRequest(@NotNull List<@NotNull BigInteger> remainders,
                              @NotNull List<@NotNull BigInteger> moduli) {}
+    public record LinearCongruenceRequest(@NotNull BigInteger a, @NotNull BigInteger b,
+                                          @NotNull @DecimalMin(value = "1", inclusive = false) BigInteger mod) {}
 
     public static class CaesarRequest {
         @NotNull public String text;
@@ -40,5 +43,6 @@ public final class ApiModels {
     public record EgcdResponse(BigInteger gcd, BigInteger x, BigInteger y) {}
     public record CipherResponse(String result) {}
     public record CRTResponse(BigInteger result, BigInteger modulus) {}
+    public record LinearCongruenceResponse(CongruenceSolution solution) {}
     public record ErrorResponse(String error, String detail) {}
 }

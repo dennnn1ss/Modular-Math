@@ -45,6 +45,7 @@ The server listens on port 8000 by default. See [Swagger UI](http://localhost:80
 | `/op/gcd` | `op1`, `op2` | `result` |
 | `/op/egcd` | `op1`, `op2` | `gcd`, `x`, `y` |
 | `/op/crt` | `remainders`, `moduli` | `result`, `modulus` |
+| `/op/linear-congruence` | `a`, `b`, `mod` | `solution` |
 | `/crypto/caesar/encrypt`, `/crypto/caesar/decrypt` | `text`, `key`, optional `alphabet` | `result` |
 | `/crypto/affine/encrypt`, `/crypto/affine/decrypt` | `text`, `a`, `b`, optional `alphabet` | `result` |
 | `/crypto/vigenere/encrypt`, `/crypto/vigenere/decrypt` | `text`, `keyword`, optional `alphabet` | `result` |
@@ -64,3 +65,8 @@ curl -H 'Content-Type: application/json' \
 ```
 
 The default alphabet is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`.
+
+The linear congruence endpoint solves `a × x ≡ b (mod mod)`. For
+`{"a":6,"b":8,"mod":14}` it returns `{"solution":{"remainder":6,"period":7}}`.
+All solutions have the form `6 + 7k` for integer `k`. An inconsistent
+congruence returns `{"solution":null}`.

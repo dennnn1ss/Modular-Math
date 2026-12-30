@@ -25,6 +25,21 @@ class NumberTheoryTest {
     }
 
     @Test
+    void solvesLinearCongruencesWithSignedAndUnboundedCoefficients() {
+        BigInteger scale = BigInteger.TEN.pow(35);
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(6), BigInteger.valueOf(7)),
+                NumberTheory.solveLinearCongruence(scale.multiply(BigInteger.valueOf(-6)),
+                        scale.multiply(BigInteger.valueOf(-8)),
+                        scale.multiply(BigInteger.valueOf(14))).orElseThrow());
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.ZERO, BigInteger.ONE),
+                NumberTheory.solveLinearCongruence(BigInteger.ZERO, BigInteger.TWO, BigInteger.TWO).orElseThrow());
+        assertTrue(NumberTheory.solveLinearCongruence(BigInteger.TWO, BigInteger.ONE,
+                BigInteger.valueOf(4)).isEmpty());
+        assertThrows(InvalidModError.class,
+                () -> NumberTheory.solveLinearCongruence(BigInteger.ONE, BigInteger.ONE, BigInteger.ONE));
+    }
+
+    @Test
     void validatesInput() {
         assertThrows(IllegalArgumentException.class,
                 () -> NumberTheory.chineseRemainderTheorem(numbers(1, 2), numbers(3, 4, 5)));

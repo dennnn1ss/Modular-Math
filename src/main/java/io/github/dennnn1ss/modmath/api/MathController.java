@@ -64,6 +64,12 @@ public class MathController {
         return new CRTResponse(result, modulus);
     }
 
+    @PostMapping("/op/linear-congruence")
+    public LinearCongruenceResponse linearCongruence(@Valid @RequestBody LinearCongruenceRequest data) {
+        var solution = NumberTheory.solveLinearCongruence(data.a(), data.b(), data.mod());
+        return new LinearCongruenceResponse(solution.orElse(null));
+    }
+
     private ModMathResponse response(ModInt result) {
         return new ModMathResponse(result.value(), result.mod());
     }
