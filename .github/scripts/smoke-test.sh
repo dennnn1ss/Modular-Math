@@ -1,8 +1,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-api_jar=modmath-api/target/modmath-api-1.0.0-SNAPSHOT.jar
-cli_jar=modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar
+repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$repo_dir"
+
+find_jar() {
+    local module=$1 jar
+    local -a candidates=()
+    shopt -s nullglob
+    for jar in "$module"/target/"$module"-*.jar; do
+        case "$jar" in
+            *-sources.jar|*-javadoc.jar|*-tests.jar) continue ;;
+        esac
+        candidates+=("$jar")
+    done
+    shopt -u nullglob
+    if (( ${#candidates[@]} != 1 )); then
+        echo "Expected exactly one $module JAR in $module/target, found ${#candidates[@]}. Run a clean build or pass both JAR paths." >&2
+        return 1
+    fi
+    printf '%s\n' "${candidates[0]}"
+}
+
+case $# in
+    0) api_jar=$(find_jar modmath-api); cli_jar=$(find_jar modmath-cli) ;;
+    2) api_jar=$1; cli_jar=$2 ;;
+    *) echo "Usage: $0 [api-jar cli-jar]" >&2; exit 1 ;;
+esac
+for jar in "$api_jar" "$cli_jar"; do
+    if [[ ! -f "$jar" ]]; then
+        echo "JAR not found: $jar" >&2
+        exit 1
+    fi
+done
 temp_dir=$(mktemp -d)
 api_pid=
 
