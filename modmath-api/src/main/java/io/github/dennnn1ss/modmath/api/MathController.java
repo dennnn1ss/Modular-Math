@@ -1,9 +1,11 @@
 package io.github.dennnn1ss.modmath.api;
 
+import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
 import jakarta.validation.Valid;
 import java.math.BigInteger;
+import java.util.Locale;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -74,6 +76,13 @@ public class MathController {
     public LinearCongruenceResponse linearCongruence(@Valid @RequestBody LinearCongruenceRequest data) {
         var solution = NumberTheory.solveLinearCongruence(data.a(), data.b(), data.mod());
         return new LinearCongruenceResponse(solution.orElse(null));
+    }
+
+    @PostMapping("/op/linear-system")
+    public LinearSystemResponse linearSystem(@Valid @RequestBody LinearSystemRequest data) {
+        var solution = LinearSystems.solve(data.coefficients(), data.constants(), data.mod());
+        return new LinearSystemResponse(solution.status().name().toLowerCase(Locale.ROOT),
+                solution.particular(), solution.basis());
     }
 
     private ModMathResponse response(ModInt result) {

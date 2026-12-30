@@ -2,6 +2,7 @@ package io.github.dennnn1ss.modmath.cli;
 
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.ModIntException;
+import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
 import java.io.PrintStream;
 import java.math.BigInteger;
@@ -18,12 +19,15 @@ public final class ModMathCli {
               add|sub|mul|div|pow op1 op2 mod
               gcd|egcd a b
               linear a b mod
+              linear-system coefficients constants mod
               crt remainders moduli
               crt-generalized remainders moduli
               help
 
             CRT arguments are comma-separated integers, for example
             crt-generalized 2,5 6,9
+            Separate matrix rows with semicolons, for example
+            linear-system '1,2;3,4' '5,6' 7
             """;
 
     private ModMathCli() {}
@@ -48,6 +52,7 @@ public final class ModMathCli {
                 case "add", "sub", "mul", "div", "pow" -> binary(args);
                 case "gcd", "egcd" -> gcd(args);
                 case "linear" -> linear(args);
+                case "linear-system" -> linearSystem(args);
                 case "crt", "crt-generalized" -> crt(args);
                 default -> throw new IllegalArgumentException("Unknown command: " + args[0]);
             };
@@ -96,6 +101,18 @@ public final class ModMathCli {
         requireArguments(args, 3);
         return formatSolution(NumberTheory.solveLinearCongruence(
                 number(args[1]), number(args[2]), number(args[3])));
+    }
+
+    private static String linearSystem(String[] args) {
+        requireArguments(args, 3);
+        List<List<BigInteger>> coefficients = Arrays.stream(args[1].split(";", -1))
+                .map(ModMathCli::numbers).toList();
+        var solution = LinearSystems.solve(coefficients, numbers(args[2]), number(args[3]));
+        return switch (solution.status()) {
+            case UNIQUE -> "unique solution: " + solution.particular();
+            case MULTIPLE -> "multiple solutions: particular=" + solution.particular() + " basis=" + solution.basis();
+            case INCONSISTENT -> "no solution";
+        };
     }
 
     private static String crt(String[] args) {

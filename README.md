@@ -2,7 +2,7 @@
 
 [![Java CI](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml/badge.svg)](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml)
 
-modMath provides modular arithmetic, linear congruences, the Chinese remainder theorem, and the classical Caesar, Affine, and Vigenère ciphers. The math library uses `BigInteger` and is independent of Spring. The classical ciphers are intended for learning.
+modMath provides modular arithmetic, linear congruences, linear systems modulo a prime, the Chinese remainder theorem, and the classical Caesar, Affine, and Vigenère ciphers. The math library uses `BigInteger` and is independent of Spring. The classical ciphers are intended for learning.
 
 | Maven module | Purpose |
 | --- | --- |
@@ -33,6 +33,7 @@ After building from the project root, run the CLI directly with Java.
 java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar help
 java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar inverse 3 7
 java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar linear 6 8 14
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar linear-system '2,3;1,1' '6,5' 7
 java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar crt-generalized '2,5' '6,9'
 ```
 
@@ -78,6 +79,7 @@ The server listens on port 8000 by default. See [Swagger UI](http://localhost:80
 | `/op/crt` | `remainders`, `moduli` | `result`, `modulus` |
 | `/op/crt/generalized` | `remainders`, `moduli` | `solution` |
 | `/op/linear-congruence` | `a`, `b`, `mod` | `solution` |
+| `/op/linear-system` | `coefficients`, `constants`, `mod` | `status`, `particular`, `basis` |
 | `/crypto/caesar/encrypt`, `/crypto/caesar/decrypt` | `text`, `key`, optional `alphabet` | `result` |
 | `/crypto/affine/encrypt`, `/crypto/affine/decrypt` | `text`, `a`, `b`, optional `alphabet` | `result` |
 | `/crypto/vigenere/encrypt`, `/crypto/vigenere/decrypt` | `text`, `keyword`, optional `alphabet` | `result` |
@@ -107,3 +109,18 @@ The generalized CRT endpoint accepts moduli that share factors. For
 `{"remainders":[2,5],"moduli":[6,9]}` it returns
 `{"solution":{"remainder":14,"period":18}}`. Incompatible systems return
 `{"solution":null}`.
+
+The linear system endpoint solves `A × x ≡ b` for a prime modulus. Each row
+of `coefficients` is one equation and has one corresponding entry in
+`constants`. The Java entry point is `LinearSystems.solve`.
+
+```sh
+curl -H 'Content-Type: application/json' \
+  -d '{"coefficients":[[2,3],[1,1]],"constants":[6,5],"mod":7}' \
+  http://localhost:8000/op/linear-system
+# {"status":"unique","particular":[2,3],"basis":[]}
+```
+
+For `multiple`, add any linear combination of the `basis` vectors to
+`particular` modulo `mod` to obtain all solutions. For `inconsistent`, both
+arrays are empty.

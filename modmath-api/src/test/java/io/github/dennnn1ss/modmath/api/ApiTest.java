@@ -84,6 +84,53 @@ class ApiTest {
     }
 
     @Test
+    void solvesLinearSystems() throws Exception {
+        String path = "/op/linear-system";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1,1],[1,2]],\"constants\":[4,6],\"mod\":7}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("unique"))
+                .andExpect(jsonPath("$.particular[0]").value(2))
+                .andExpect(jsonPath("$.particular[1]").value(2))
+                .andExpect(jsonPath("$.basis").isEmpty());
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1,1],[2,2]],\"constants\":[4,1],\"mod\":7}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("multiple"))
+                .andExpect(jsonPath("$.particular[0]").value(4))
+                .andExpect(jsonPath("$.particular[1]").value(0))
+                .andExpect(jsonPath("$.basis[0][0]").value(6))
+                .andExpect(jsonPath("$.basis[0][1]").value(1));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1,1],[2,2]],\"constants\":[4,2],\"mod\":7}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("inconsistent"))
+                .andExpect(jsonPath("$.particular").isEmpty())
+                .andExpect(jsonPath("$.basis").isEmpty());
+    }
+
+    @Test
+    void validatesLinearSystemRequests() throws Exception {
+        String path = "/op/linear-system";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1]],\"constants\":[1],\"mod\":6}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("ValidationError"));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1,2],[3]],\"constants\":[1,2],\"mod\":7}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1]],\"constants\":[1,2],\"mod\":7}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[null]],\"constants\":[1],\"mod\":7}"))
+                .andExpect(status().isUnprocessableContent());
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coefficients\":[[1.5]],\"constants\":[1],\"mod\":7}"))
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
     void ciphers() throws Exception {
         checkCipher("/crypto/caesar/encrypt", "{\"text\":\"HELLO\",\"key\":3}", "KHOOR");
         checkCipher("/crypto/caesar/decrypt", "{\"text\":\"KHOOR\",\"key\":3}", "HELLO");
@@ -124,6 +171,7 @@ class ApiTest {
         mvc.perform(get("/docs")).andExpect(status().is3xxRedirection());
         mvc.perform(get("/openapi.json")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("/crypto/vigenere/encrypt")))
+                .andExpect(content().string(containsString("/op/linear-system")))
                 .andExpect(jsonPath("$.info.title").value("Modular Math API"));
     }
 

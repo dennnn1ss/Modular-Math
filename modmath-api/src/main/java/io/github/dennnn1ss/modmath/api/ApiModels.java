@@ -18,6 +18,9 @@ public final class ApiModels {
                              @NotNull List<@NotNull BigInteger> moduli) {}
     public record LinearCongruenceRequest(@NotNull BigInteger a, @NotNull BigInteger b,
                                           @NotNull @DecimalMin(value = "1", inclusive = false) BigInteger mod) {}
+    public record LinearSystemRequest(@NotNull List<@NotNull List<@NotNull BigInteger>> coefficients,
+                                      @NotNull List<@NotNull BigInteger> constants,
+                                      @NotNull @DecimalMin(value = "1", inclusive = false) BigInteger mod) {}
 
     public static class CaesarRequest {
         @NotNull public String text;
@@ -44,5 +47,6 @@ public final class ApiModels {
     public record CipherResponse(String result) {}
     public record CRTResponse(BigInteger result, BigInteger modulus) {}
     public record LinearCongruenceResponse(CongruenceSolution solution) {}
+    public record LinearSystemResponse(String status, List<BigInteger> particular, List<List<BigInteger>> basis) {}
     public record ErrorResponse(String error, String detail) {}
 }

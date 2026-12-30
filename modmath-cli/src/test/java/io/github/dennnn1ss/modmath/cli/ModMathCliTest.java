@@ -53,6 +53,25 @@ class ModMathCliTest {
     }
 
     @Test
+    void linearSystems() {
+        assertOutput("unique solution: [3, 1]", "linear-system", "1,2;3,4", "5,6", "7");
+        assertOutput("multiple solutions: particular=[3, 0] basis=[[5, 1]]",
+                "linear-system", "1,2", "3", "7");
+        assertOutput("no solution", "linear-system", "1,1;1,1", "1,2", "7");
+        for (String[] args : new String[][] {
+                {"linear-system", "1,2;3", "1,2", "7"},
+                {"linear-system", "1,2", "1", "6"},
+                {"linear-system", "1,2", "1,2", "7"},
+                {"linear-system", "1,;3,4", "1,2", "7"}
+        }) {
+            Result result = run(args);
+            assertEquals(2, result.exitCode());
+            assertEquals("", result.output());
+            assertTrue(result.error().startsWith("Error:"));
+        }
+    }
+
+    @Test
     void helpAndInvalidInputs() {
         assertTrue(run().output().contains("crt-generalized"));
         assertTrue(run("--help").output().contains("Usage:"));

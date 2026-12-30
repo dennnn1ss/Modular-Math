@@ -51,14 +51,21 @@ if [[ "$ready" != true ]]; then
     exit 1
 fi
 
-status=$(curl --silent --show-error --max-time 5 --output "$temp_dir/response.json" --write-out '%{http_code}' \
-    --header 'Content-Type: application/json' --data '{"remainders":[2,5],"moduli":[6,9]}' \
-    "http://127.0.0.1:$port/op/crt/generalized")
-response=$(tr -d '[:space:]' <"$temp_dir/response.json")
-if [[ "$status" != 200 || "$response" != '{"solution":{"remainder":14,"period":18}}' ]]; then
-    echo "Unexpected generalized CRT response: HTTP $status $response" >&2
-    exit 1
-fi
+assert_api_response() {
+    local path=$1 request=$2 expected=$3 status response
+    status=$(curl --silent --show-error --max-time 5 --output "$temp_dir/response.json" --write-out '%{http_code}' \
+        --header 'Content-Type: application/json' --data "$request" "http://127.0.0.1:$port$path")
+    response=$(tr -d '[:space:]' <"$temp_dir/response.json")
+    if [[ "$status" != 200 || "$response" != "$expected" ]]; then
+        echo "Unexpected response from $path: HTTP $status $response" >&2
+        exit 1
+    fi
+}
+
+assert_api_response /op/crt/generalized '{"remainders":[2,5],"moduli":[6,9]}' \
+    '{"solution":{"remainder":14,"period":18}}'
+assert_api_response /op/linear-system '{"coefficients":[[2,3],[1,1]],"constants":[6,5],"mod":7}' \
+    '{"status":"unique","particular":[2,3],"basis":[]}'
 
 result=$(java -jar "$cli_jar" crt-generalized 2,5 6,9)
 if [[ "$result" != 'x = 14 (mod 18)' ]]; then
@@ -68,6 +75,11 @@ fi
 result=$(java -jar "$cli_jar" crt-generalized 2,4 6,9)
 if [[ "$result" != 'no solution' ]]; then
     echo "Unexpected incompatible CRT output: $result" >&2
+    exit 1
+fi
+result=$(java -jar "$cli_jar" linear-system '2,3;1,1' '6,5' 7)
+if [[ "$result" != 'unique solution: [2, 3]' ]]; then
+    echo "Unexpected linear system output: $result" >&2
     exit 1
 fi
 
