@@ -93,7 +93,11 @@ public final class ModInt implements Comparable<ModInt> {
 
     public record ExtendedGcd(BigInteger gcd, BigInteger x, BigInteger y) {}
 
-    /** Returns g, x and y such that ax + by = g, using floor division. */
+    /**
+     * Returns g, x and y such that ax + by = g, using floor division.
+     * For signed inputs, g has the sign of the last nonzero divisor
+     * (or of a when b is zero), and need not be nonnegative.
+     */
     public static ExtendedGcd egcd(BigInteger a, BigInteger b) {
         BigInteger oldR = a;
         BigInteger r = b;
@@ -143,6 +147,10 @@ public final class ModInt implements Comparable<ModInt> {
         return result;
     }
 
+    /**
+     * Compares canonical representatives with the same modulus.
+     * Different moduli are rejected.
+     */
     @Override
     public int compareTo(ModInt other) {
         return value.compareTo(checkedValue(other));

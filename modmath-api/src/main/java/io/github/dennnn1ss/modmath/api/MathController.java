@@ -13,7 +13,6 @@ import static io.github.dennnn1ss.modmath.api.ApiModels.*;
 
 @RestController
 public class MathController {
-    private static final int MAX_LINEAR_SYSTEM_DIMENSION = 128;
 
     @PostMapping("/op/add")
     public ModMathResponse add(@Valid @RequestBody Operation data) {
@@ -56,6 +55,7 @@ public class MathController {
     }
 
     @PostMapping("/op/egcd")
+    @io.swagger.v3.oas.annotations.Operation(description = "Uses floor division. The returned gcd has the sign of op2 when op2 is nonzero, and of op1 when op2 is zero. The coefficients satisfy op1*x + op2*y = gcd.")
     public EgcdResponse egcd(@Valid @RequestBody IntOperation data) {
         var result = ModInt.egcd(data.op1(), data.op2());
         return new EgcdResponse(result.gcd(), result.x(), result.y());

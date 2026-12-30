@@ -40,7 +40,7 @@ class NullableSolutionSchemaTest {
 
     @Test
     void toleratesFilteredSchemas() {
-        var customize = new OpenApiConfiguration().nullableCongruenceSolution();
+        var customize = new OpenApiConfiguration().documentApiContracts();
         assertDoesNotThrow(() -> customize.customise(new OpenAPI()));
         assertDoesNotThrow(() -> customize.customise(new OpenAPI().components(new Components())));
         var components = new Components().addSchemas("Other", new Schema<>());
