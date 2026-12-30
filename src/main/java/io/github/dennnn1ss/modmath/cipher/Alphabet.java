@@ -1,0 +1,43 @@
+package io.github.dennnn1ss.modmath.cipher;
+
+import io.github.dennnn1ss.modmath.core.InvalidModError;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.IntUnaryOperator;
+
+final class Alphabet {
+    static final String DEFAULT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+    private final int[] symbols;
+    private final Map<Integer, Integer> indices = new HashMap<>();
+
+    Alphabet(String alphabet) {
+        if (alphabet == null || alphabet.isEmpty()) {
+            throw new IllegalArgumentException("Alphabet cannot be empty");
+        }
+        symbols = alphabet.codePoints().toArray();
+        for (int i = 0; i < symbols.length; i++) {
+            indices.put(symbols[i], i);
+        }
+    }
+
+    int size() {
+        return symbols.length;
+    }
+
+    Integer indexOf(int symbol) {
+        return indices.get(symbol);
+    }
+
+    String transform(String text, IntUnaryOperator operation) {
+        StringBuilder result = new StringBuilder();
+        text.codePoints().forEach(symbol -> {
+            Integer index = indices.get(symbol);
+            if (index != null && symbols.length == 1) {
+                throw new InvalidModError("Modulus must be greater than 1, got 1");
+            }
+            result.appendCodePoint(index == null ? symbol : symbols[operation.applyAsInt(index)]);
+        });
+        return result.toString();
+    }
+}
