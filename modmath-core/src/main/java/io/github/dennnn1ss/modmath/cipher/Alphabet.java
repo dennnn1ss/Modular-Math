@@ -17,7 +17,10 @@ final class Alphabet {
         }
         symbols = alphabet.codePoints().toArray();
         for (int i = 0; i < symbols.length; i++) {
-            indices.put(symbols[i], i);
+            if (indices.putIfAbsent(symbols[i], i) != null) {
+                throw new IllegalArgumentException("Alphabet contains duplicate code point U+"
+                        + String.format(java.util.Locale.ROOT, "%04X", symbols[i]));
+            }
         }
     }
 
