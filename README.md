@@ -23,6 +23,8 @@ java -jar modmath-api/target/modmath-api-1.0.0-SNAPSHOT.jar
 
 On Windows PowerShell, use `./mvnw.cmd verify`. The same `java -jar` command starts the API.
 
+CI runs the Maven tests and checks both executable JARs. After building, you can run the packaged checks from the project root with `bash .github/scripts/smoke-test.sh`.
+
 ## Command line
 
 After building from the project root, run the CLI directly with Java.
