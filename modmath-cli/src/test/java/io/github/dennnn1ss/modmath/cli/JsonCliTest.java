@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
@@ -42,6 +43,61 @@ class JsonCliTest {
         assertEquals(exitCode, actual.exitCode());
         assertEquals("", actual.error());
         assertEquals(JSON.readTree(expected), JSON.readTree(actual.output()));
+    }
+
+    @Test
+    void jsonUsesUtf8BytesRegardlessOfPrintStreamEncoding() {
+        for (Charset charset : new Charset[]{Charset.forName("windows-1252"), StandardCharsets.UTF_16LE}) {
+            var bytes = new ByteArrayOutputStream();
+            try (var out = new PrintStream(bytes, true, charset)) {
+                assertEquals(2, ModMathCli.run(new String[]{"--json", "café 東京"}, out, out));
+                assertEquals("{\"error\":\"Unknown command: café 東京\"}" + System.lineSeparator(),
+                        bytes.toString(StandardCharsets.UTF_8));
+                bytes.reset();
+                assertEquals(0, ModMathCli.run(new String[]{"--json", "gcd", "12", "8"}, out, out));
+                assertEquals("{\"result\":4}" + System.lineSeparator(), bytes.toString(StandardCharsets.UTF_8));
+                bytes.reset();
+                var input = new ByteArrayInputStream("[{\"command\":\"café 東京\",\"args\":[]}]"
+                        .getBytes(StandardCharsets.UTF_8));
+                assertEquals(2, ModMathCli.run(new String[]{"batch", "-"}, input, out, out));
+                assertEquals("[{\"error\":\"Unknown command: café 東京\"}]" + System.lineSeparator(),
+                        bytes.toString(StandardCharsets.UTF_8));
+                bytes.reset();
+                assertEquals(2, ModMathCli.run(new String[]{"batch", "-"},
+                        new ByteArrayInputStream(new byte[]{'['}), out, out));
+                assertEquals("{\"error\":\"Could not read batch JSON\"}" + System.lineSeparator(),
+                        bytes.toString(StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    @Test
+    void outputFailuresReturnOneWithoutAppendingAnError() {
+        for (String[] args : new String[][]{
+                {"--json", "gcd", "12", "8"}, {"--json", "unknown"}, {"gcd", "12", "8"}, {},
+                {"batch", "-"}}) {
+            class FailingOutput extends OutputStream {
+                int writes;
+                @Override public void write(int value) throws IOException {
+                    writes++;
+                    throw new IOException("output failed");
+                }
+            }
+            var failing = new FailingOutput();
+            var input = new ByteArrayInputStream("[{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]}]"
+                    .getBytes(StandardCharsets.UTF_8));
+            try (var out = new PrintStream(failing, true, StandardCharsets.UTF_8)) {
+                assertEquals(1, ModMathCli.run(args, input, out, out));
+                assertTrue(out.checkError());
+            }
+            assertTrue(failing.writes > 0);
+        }
+        try (var out = new PrintStream(new OutputStream() {
+            @Override public void write(int value) throws IOException { throw new IOException("output failed"); }
+        })) {
+            assertEquals(1, ModMathCli.run(new String[]{"batch", "-"},
+                    new ByteArrayInputStream(new byte[]{'['}), out, out));
+        }
     }
 
     @Test

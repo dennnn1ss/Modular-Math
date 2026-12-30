@@ -72,7 +72,7 @@ public final class ModMathCli {
         }
     }
 
-    /** Returns zero on success and two for invalid input. */
+    /** Returns zero on success, one on output failure, and two for invalid input. */
     public static int run(String[] args, PrintStream out, PrintStream err) {
         return run(args, System.in, out, err);
     }
@@ -82,7 +82,7 @@ public final class ModMathCli {
         if (args.length == 0 || (args.length == 1
                 && (args[0].equals("help") || args[0].equals("--help") || args[0].equals("-h")))) {
             out.print(HELP);
-            return 0;
+            return outputStatus(out, 0);
         }
         if (args[0].equals("batch")) {
             return batch(args, in, out);
@@ -91,17 +91,30 @@ public final class ModMathCli {
         String[] command = json ? Arrays.copyOfRange(args, 1, args.length) : args;
         try {
             Calculation result = calculate(command);
-            out.println(json ? JSON.writeValueAsString(new ResultEnvelope(result.value())) : result.display());
-            return 0;
+            if (json) {
+                return writeJsonLine(out, new ResultEnvelope(result.value()), 0);
+            }
+            out.println(result.display());
+            return outputStatus(out, 0);
         } catch (IllegalArgumentException | ModIntException exception) {
             if (json) {
-                out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
+                return writeJsonLine(out, new ErrorEnvelope(exception.getMessage()), 2);
             } else {
                 err.println("Error: " + exception.getMessage());
                 err.print(HELP);
             }
             return 2;
         }
+    }
+
+    private static int writeJsonLine(PrintStream out, Object value, int status) {
+        byte[] bytes = (JSON.writeValueAsString(value) + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
+        out.write(bytes, 0, bytes.length);
+        return outputStatus(out, status);
+    }
+
+    private static int outputStatus(PrintStream out, int status) {
+        return out.checkError() ? 1 : status;
     }
 
     private static Calculation calculate(String[] args) {
@@ -147,15 +160,19 @@ public final class ModMathCli {
                     }
                 }
             }
-            Files.copy(spool, out);
-            out.println();
-            return exitCode;
+            try {
+                Files.copy(spool, out);
+                byte[] newline = System.lineSeparator().getBytes(StandardCharsets.UTF_8);
+                out.write(newline, 0, newline.length);
+                return outputStatus(out, exitCode);
+            } catch (IOException exception) {
+                // Output may already have been partially published.
+                return 1;
+            }
         } catch (IOException | JacksonException exception) {
-            out.println(JSON.writeValueAsString(new ErrorEnvelope("Could not read batch JSON")));
-            return 2;
+            return writeJsonLine(out, new ErrorEnvelope("Could not read batch JSON"), 2);
         } catch (IllegalArgumentException exception) {
-            out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
-            return 2;
+            return writeJsonLine(out, new ErrorEnvelope(exception.getMessage()), 2);
         } finally {
             if (spool != null) {
                 try {
