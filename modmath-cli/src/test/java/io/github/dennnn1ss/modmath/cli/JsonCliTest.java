@@ -1,0 +1,125 @@
+package io.github.dennnn1ss.modmath.cli;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class JsonCliTest {
+    private static final JsonMapper JSON = JsonMapper.shared();
+
+    private record Result(int exitCode, String output, String error) {}
+
+    private static Result run(String input, String... args) {
+        var stdout = new ByteArrayOutputStream();
+        var stderr = new ByteArrayOutputStream();
+        var stdin = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        try (var out = new PrintStream(stdout, true, StandardCharsets.UTF_8);
+             var err = new PrintStream(stderr, true, StandardCharsets.UTF_8)) {
+            int code = ModMathCli.run(args, stdin, out, err);
+            return new Result(code, stdout.toString(StandardCharsets.UTF_8).trim(),
+                    stderr.toString(StandardCharsets.UTF_8).trim());
+        }
+    }
+
+    private static void assertJson(String expected, Result actual, int exitCode) {
+        assertEquals(exitCode, actual.exitCode());
+        assertEquals("", actual.error());
+        assertEquals(JSON.readTree(expected), JSON.readTree(actual.output()));
+    }
+
+    @Test
+    void jsonCommandsReturnStructuredValues() {
+        assertJson("{\"result\":2}", run("", "--json", "normalize",
+                "1000000000000000000000000000001", "7"), 0);
+        assertJson("{\"result\":1000000000000000000000000000001}",
+                run("", "--json", "gcd", "1000000000000000000000000000001", "0"), 0);
+        assertJson("{\"result\":{\"gcd\":4,\"x\":1,\"y\":-1}}",
+                run("", "--json", "egcd", "12", "8"), 0);
+        assertJson("{\"result\":{\"remainder\":14,\"period\":18}}",
+                run("", "--json", "crt-generalized", "2,5", "6,9"), 0);
+        assertJson("{\"result\":null}", run("", "--json", "linear", "2", "1", "4"), 0);
+        assertJson("{\"result\":{\"status\":\"multiple\",\"particular\":[3,0],\"basis\":[[5,1]]}}",
+                run("", "--json", "linear-system", "1,2", "3", "7"), 0);
+        Result invalid = run("", "--json", "inverse", "2", "4");
+        assertEquals(2, invalid.exitCode());
+        assertEquals("", invalid.error());
+        assertTrue(JSON.readTree(invalid.output()).get("error").isTextual());
+        assertJson("{\"error\":\"Expected a command\"}", run("", "--json"), 2);
+    }
+
+    @Test
+    void batchContinuesAfterInvalidOperations() {
+        String input = """
+                [
+                  {"command":"add","args":["5","3","7"]},
+                  {"command":"linear","args":["2","1","4"]},
+                  {"command":"inverse","args":["2","4"]},
+                  {"command":"batch","args":["-"]},
+                  {"command":"add","args":[1,"2","7"]},
+                  {"command":"gcd","args":["12","8"],"extra":true},
+                  null,
+                  {"command":"gcd","args":["12","8"]}
+                ]
+                """;
+        Result result = run(input, "batch", "-");
+        assertEquals(2, result.exitCode());
+        assertEquals("", result.error());
+        var array = JSON.readTree(result.output());
+        assertEquals(8, array.size());
+        assertEquals(1, array.get(0).get("result").intValue());
+        assertTrue(array.get(1).get("result").isNull());
+        for (int index = 2; index < 7; index++) {
+            assertTrue(array.get(index).get("error").isTextual());
+        }
+        assertEquals(4, array.get(7).get("result").intValue());
+    }
+
+    @Test
+    void readsUtf8FilesAndLeavesStdinOpen(@TempDir Path temp) throws IOException {
+        String batch = "[{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]}]";
+        Path file = temp.resolve("batch.json");
+        Files.writeString(file, "\uFEFF" + batch, StandardCharsets.UTF_8);
+        assertJson("[{\"result\":4}]", run("", "batch", file.toString()), 0);
+        assertJson("[{\"result\":4}]", run("\uFEFF" + batch, "batch", "-"), 0);
+
+        class TrackingInput extends ByteArrayInputStream {
+            boolean closed;
+            TrackingInput() { super(batch.getBytes(StandardCharsets.UTF_8)); }
+            @Override public void close() { closed = true; }
+        }
+        var input = new TrackingInput();
+        try (var output = new PrintStream(new ByteArrayOutputStream())) {
+            assertEquals(0, ModMathCli.run(new String[]{"batch", "-"}, input, output, output));
+        }
+        assertFalse(input.closed);
+    }
+
+    @Test
+    void rejectsInvalidBatchDocuments(@TempDir Path temp) {
+        for (String input : new String[]{"", "{}", "[", "[] []",
+                "[{\"command\":\"gcd\",\"command\":\"add\",\"args\":[]}]"} ) {
+            Result result = run(input, "batch", "-");
+            assertEquals(2, result.exitCode());
+            assertEquals("", result.error());
+            assertTrue(JSON.readTree(result.output()).get("error").isTextual());
+        }
+        assertJson("[ ]", run("[]", "batch", "-"), 0);
+        Result missing = run("", "batch", temp.resolve("missing.json").toString());
+        assertEquals(2, missing.exitCode());
+        assertTrue(JSON.readTree(missing.output()).get("error").isTextual());
+        Result missingArg = run("", "batch");
+        assertEquals(2, missingArg.exitCode());
+        assertTrue(JSON.readTree(missingArg.output()).get("error").isTextual());
+    }
+}

@@ -37,7 +37,33 @@ java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar linear-system '2,3;1
 java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar crt-generalized '2,5' '6,9'
 ```
 
-Incompatible congruences print `no solution`. Invalid arguments print an error to stderr and return exit code 2.
+In plain-text mode, incompatible congruences print `no solution`. Invalid arguments print an error to stderr and return exit code 2.
+
+### JSON output and batch input
+
+Put `--json` before a calculation command to get one JSON object. Successful
+calculations return `{"result":...}`. Invalid arguments return
+`{"error":"..."}` and exit with code 2.
+
+```sh
+java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar --json linear-system '2,3;1,1' '6,5' 7
+# {"result":{"status":"unique","particular":[2,3],"basis":[]}}
+```
+
+Batch mode reads a UTF-8 JSON array from a file or from stdin with `batch -`.
+Each entry has a `command` and an `args` array of strings, using the same
+arguments as the corresponding CLI command.
+
+```sh
+printf '%s\n' '[{"command":"inverse","args":["3","7"]},{"command":"linear","args":["2","1","4"]}]' \
+  | java -jar modmath-cli/target/modmath-cli-1.0.0-SNAPSHOT.jar batch -
+# [{"result":5},{"result":null}]
+```
+
+Batch results follow input order. An invalid entry produces its own error and
+the other entries still run. If any entry fails, the process exits with code 2.
+An incompatible congruence is a valid calculation with a null result. An
+incompatible linear system has the status `inconsistent`.
 
 ## Java library
 

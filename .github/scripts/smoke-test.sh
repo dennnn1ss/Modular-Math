@@ -82,5 +82,16 @@ if [[ "$result" != 'unique solution: [2, 3]' ]]; then
     echo "Unexpected linear system output: $result" >&2
     exit 1
 fi
+result=$(java -jar "$cli_jar" --json inverse 3 7)
+if [[ "$result" != '{"result":5}' ]]; then
+    echo "Unexpected JSON output: $result" >&2
+    exit 1
+fi
+result=$(printf '%s\n' '[{"command":"inverse","args":["3","7"]},{"command":"linear","args":["2","1","4"]}]' \
+    | java -jar "$cli_jar" batch -)
+if [[ "$result" != '[{"result":5},{"result":null}]' ]]; then
+    echo "Unexpected batch output: $result" >&2
+    exit 1
+fi
 
 echo "Packaged API and CLI smoke tests passed"
