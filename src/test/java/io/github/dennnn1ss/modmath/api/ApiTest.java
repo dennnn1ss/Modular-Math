@@ -66,6 +66,24 @@ class ApiTest {
     }
 
     @Test
+    void solvesGeneralizedCrt() throws Exception {
+        String path = "/op/crt/generalized";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remainders\":[2,5],\"moduli\":[6,9]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.solution.remainder").value(14))
+                .andExpect(jsonPath("$.solution.period").value(18));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remainders\":[1,2],\"moduli\":[6,9]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.solution").value(nullValue()));
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"remainders\":[1,2,3],\"moduli\":[6,9,1]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("InvalidModError"));
+    }
+
+    @Test
     void ciphers() throws Exception {
         checkCipher("/crypto/caesar/encrypt", "{\"text\":\"HELLO\",\"key\":3}", "KHOOR");
         checkCipher("/crypto/caesar/decrypt", "{\"text\":\"KHOOR\",\"key\":3}", "HELLO");

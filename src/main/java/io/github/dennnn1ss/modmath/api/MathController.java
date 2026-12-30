@@ -64,6 +64,12 @@ public class MathController {
         return new CRTResponse(result, modulus);
     }
 
+    @PostMapping("/op/crt/generalized")
+    public LinearCongruenceResponse generalizedCrt(@Valid @RequestBody CRTRequest data) {
+        var solution = NumberTheory.solveChineseRemainder(data.remainders(), data.moduli());
+        return new LinearCongruenceResponse(solution.orElse(null));
+    }
+
     @PostMapping("/op/linear-congruence")
     public LinearCongruenceResponse linearCongruence(@Valid @RequestBody LinearCongruenceRequest data) {
         var solution = NumberTheory.solveLinearCongruence(data.a(), data.b(), data.mod());

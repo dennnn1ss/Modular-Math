@@ -40,6 +40,30 @@ class NumberTheoryTest {
     }
 
     @Test
+    void solvesGeneralizedChineseRemainder() {
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(14), BigInteger.valueOf(18)),
+                NumberTheory.solveChineseRemainder(numbers(2, 5), numbers(6, 9)).orElseThrow());
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(14), BigInteger.valueOf(18)),
+                NumberTheory.solveChineseRemainder(numbers(-4, 14, -4), numbers(6, 9, 6)).orElseThrow());
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(23), BigInteger.valueOf(105)),
+                NumberTheory.solveChineseRemainder(numbers(2, 3, 2), numbers(3, 5, 7)).orElseThrow());
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(4), BigInteger.valueOf(5)),
+                NumberTheory.solveChineseRemainder(numbers(-1), numbers(5)).orElseThrow());
+        assertTrue(NumberTheory.solveChineseRemainder(numbers(1, 2), numbers(6, 9)).isEmpty());
+        assertTrue(NumberTheory.solveChineseRemainder(numbers(1, 2), numbers(5, 5)).isEmpty());
+    }
+
+    @Test
+    void validatesAllGeneralizedCrtInputsBeforeSolving() {
+        assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.solveChineseRemainder(numbers(1), numbers(2, 3)));
+        assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.solveChineseRemainder(numbers(), numbers()));
+        assertThrows(InvalidModError.class,
+                () -> NumberTheory.solveChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
+    }
+
+    @Test
     void validatesInput() {
         assertThrows(IllegalArgumentException.class,
                 () -> NumberTheory.chineseRemainderTheorem(numbers(1, 2), numbers(3, 4, 5)));

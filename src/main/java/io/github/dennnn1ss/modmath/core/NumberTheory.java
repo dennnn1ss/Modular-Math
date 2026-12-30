@@ -28,6 +28,43 @@ public final class NumberTheory {
         return Optional.of(new CongruenceSolution(remainder, period));
     }
 
+    /**
+     * Solves simultaneous congruences with arbitrary moduli greater than one.
+     * Returns an empty result when the congruences are incompatible.
+     */
+    public static Optional<CongruenceSolution> solveChineseRemainder(List<BigInteger> remainders,
+                                                                      List<BigInteger> moduli) {
+        if (remainders == null || moduli == null || remainders.size() != moduli.size()) {
+            throw new IllegalArgumentException("Remainders and moduli lists must have the same length");
+        }
+        if (moduli.isEmpty()) {
+            throw new IllegalArgumentException("Moduli list cannot be empty");
+        }
+        for (int i = 0; i < moduli.size(); i++) {
+            BigInteger modulus = moduli.get(i);
+            if (modulus == null || modulus.compareTo(BigInteger.ONE) <= 0) {
+                throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
+            }
+            if (remainders.get(i) == null) {
+                throw new IllegalArgumentException("Remainders cannot contain null");
+            }
+        }
+
+        BigInteger remainder = remainders.get(0).mod(moduli.get(0));
+        BigInteger period = moduli.get(0);
+        for (int i = 1; i < moduli.size(); i++) {
+            // Write x = remainder + period * k and solve for k modulo the next modulus.
+            var step = solveLinearCongruence(period, remainders.get(i).subtract(remainder), moduli.get(i));
+            if (step.isEmpty()) {
+                return Optional.empty();
+            }
+            remainder = remainder.add(period.multiply(step.get().remainder()));
+            period = period.multiply(step.get().period());
+            remainder = remainder.mod(period);
+        }
+        return Optional.of(new CongruenceSolution(remainder, period));
+    }
+
     /** Solves simultaneous congruences with pairwise coprime moduli. */
     public static BigInteger chineseRemainderTheorem(List<BigInteger> remainders, List<BigInteger> moduli) {
         if (remainders.size() != moduli.size()) {
