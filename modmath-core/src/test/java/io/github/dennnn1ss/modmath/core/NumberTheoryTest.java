@@ -1,6 +1,8 @@
 package io.github.dennnn1ss.modmath.core;
 
 import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.LinkedList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -61,6 +63,22 @@ class NumberTheoryTest {
                 () -> NumberTheory.solveChineseRemainder(numbers(), numbers()));
         assertThrows(InvalidModError.class,
                 () -> NumberTheory.solveChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertThrows(IllegalArgumentException.class, () -> NumberTheory.solveChineseRemainder(
+                new LinkedList<>(Arrays.asList(BigInteger.ONE, BigInteger.TWO, null)),
+                new LinkedList<>(numbers(6, 9, 5))));
+    }
+
+    @Test
+    void supportsLinkedListsForBothCrtVariants() {
+        var remainders = new LinkedList<>(numbers(-1, 3, 2));
+        var coprime = new LinkedList<>(numbers(3, 5, 7));
+        assertEquals(NumberTheory.chineseRemainderTheorem(List.copyOf(remainders), List.copyOf(coprime)),
+                NumberTheory.chineseRemainderTheorem(remainders, coprime));
+        assertEquals(NumberTheory.solveChineseRemainder(List.copyOf(remainders), List.copyOf(coprime)),
+                NumberTheory.solveChineseRemainder(remainders, coprime));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(14), BigInteger.valueOf(18)),
+                NumberTheory.solveChineseRemainder(new LinkedList<>(numbers(2, 5, 14)),
+                        new LinkedList<>(numbers(6, 9, 18))).orElseThrow());
     }
 
     @Test

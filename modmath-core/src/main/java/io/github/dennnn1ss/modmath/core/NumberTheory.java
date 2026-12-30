@@ -1,6 +1,7 @@
 package io.github.dennnn1ss.modmath.core;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,27 +41,33 @@ public final class NumberTheory {
         if (moduli.isEmpty()) {
             throw new IllegalArgumentException("Moduli list cannot be empty");
         }
-        for (int i = 0; i < moduli.size(); i++) {
-            BigInteger modulus = moduli.get(i);
+        // Validate the entire input before attempting a merge, even if an
+        // earlier pair is incompatible. Iterators also support linked lists.
+        var remainderIterator = remainders.iterator();
+        for (BigInteger modulus : moduli) {
             if (modulus == null || modulus.compareTo(BigInteger.ONE) <= 0) {
                 throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
             }
-            if (remainders.get(i) == null) {
+            if (remainderIterator.next() == null) {
                 throw new IllegalArgumentException("Remainders cannot contain null");
             }
         }
 
-        BigInteger remainder = remainders.get(0).mod(moduli.get(0));
-        BigInteger period = moduli.get(0);
-        for (int i = 1; i < moduli.size(); i++) {
+        remainderIterator = remainders.iterator();
+        var modulusIterator = moduli.iterator();
+        BigInteger period = modulusIterator.next();
+        BigInteger remainder = remainderIterator.next().mod(period);
+        while (modulusIterator.hasNext()) {
             // Write x = remainder + period * k and solve for k modulo the next modulus.
-            var step = solveLinearCongruence(period, remainders.get(i).subtract(remainder), moduli.get(i));
+            BigInteger modulus = modulusIterator.next();
+            var step = solveLinearCongruence(period, remainderIterator.next().subtract(remainder), modulus);
             if (step.isEmpty()) {
                 return Optional.empty();
             }
             remainder = remainder.add(period.multiply(step.get().remainder()));
             period = period.multiply(step.get().period());
-            remainder = remainder.mod(period);
+            // Both the old remainder and k are canonical, so the sum is
+            // already in [0, oldPeriod * stepPeriod).
         }
         return Optional.of(new CongruenceSolution(remainder, period));
     }
@@ -73,26 +80,29 @@ public final class NumberTheory {
         if (moduli.isEmpty()) {
             throw new IllegalArgumentException("Moduli list cannot be empty");
         }
+        // Index the validated prefix for pairwise checks without repeated
+        // random access to a potentially linked input list.
+        List<BigInteger> previous = new ArrayList<>(moduli.size());
         BigInteger totalModulus = BigInteger.ONE;
-        for (int i = 0; i < moduli.size(); i++) {
-            BigInteger modulus = moduli.get(i);
+        for (BigInteger modulus : moduli) {
             if (modulus.compareTo(BigInteger.ONE) <= 0) {
                 throw new InvalidModError("Modulus must be greater than 1, got " + modulus);
             }
-            for (int j = 0; j < i; j++) {
-                if (!modulus.gcd(moduli.get(j)).equals(BigInteger.ONE)) {
+            for (BigInteger earlier : previous) {
+                if (!modulus.gcd(earlier).equals(BigInteger.ONE)) {
                     throw new IllegalArgumentException("Moduli must be pairwise coprime, but gcd("
-                            + moduli.get(j) + ", " + modulus + ") != 1");
+                            + earlier + ", " + modulus + ") != 1");
                 }
             }
+            previous.add(modulus);
             totalModulus = totalModulus.multiply(modulus);
         }
         BigInteger result = BigInteger.ZERO;
-        for (int i = 0; i < moduli.size(); i++) {
-            BigInteger modulus = moduli.get(i);
+        var remainderIterator = remainders.iterator();
+        for (BigInteger modulus : previous) {
             BigInteger partialModulus = totalModulus.divide(modulus);
             BigInteger inverse = partialModulus.modInverse(modulus);
-            result = result.add(remainders.get(i).multiply(partialModulus).multiply(inverse));
+            result = result.add(remainderIterator.next().multiply(partialModulus).multiply(inverse));
         }
         return result.mod(totalModulus);
     }
