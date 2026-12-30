@@ -4,11 +4,11 @@ import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.ModIntException;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
-import java.io.BufferedWriter;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.PushbackReader;
 import java.math.BigInteger;
@@ -20,12 +20,16 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectReader;
+import tools.jackson.databind.ObjectWriter;
+import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Command-line access to the modular arithmetic library. */
@@ -57,8 +61,12 @@ public final class ModMathCli {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private static final ObjectReader BATCH_ITEM_READER = JSON.reader()
             .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final ObjectWriter BATCH_RESULT_WRITER = JSON.writer()
+            .without(SerializationFeature.FLUSH_AFTER_WRITE_VALUE);
 
-    private record Calculation(Object value, String display) {}
+    private record Calculation(Object value, Supplier<String> formatter) {
+        String display() { return formatter.get(); }
+    }
     private record ResultEnvelope(Object result) {}
     private record ErrorEnvelope(String error) {}
     private record SystemResult(String status, List<BigInteger> particular, List<List<BigInteger>> basis) {}
@@ -145,7 +153,8 @@ public final class ModMathCli {
             } : Files.newInputStream(Path.of(args[1]));
             int exitCode;
             try (var reader = new PushbackReader(new InputStreamReader(source, StandardCharsets.UTF_8.newDecoder()), 1);
-                 var writer = Files.newBufferedWriter(spool, StandardCharsets.UTF_8)) {
+                 OutputStream spoolOutput = Files.newOutputStream(spool);
+                 JsonGenerator generator = JSON.createGenerator(spoolOutput)) {
                 int first = reader.read();
                 if (first != -1 && first != '\uFEFF') {
                     reader.unread(first);
@@ -154,7 +163,7 @@ public final class ModMathCli {
                     if (parser.nextToken() != JsonToken.START_ARRAY) {
                         throw new IllegalArgumentException("Batch input must be a JSON array");
                     }
-                    exitCode = writeBatchResults(parser, writer);
+                    exitCode = writeBatchResults(parser, generator);
                     if (parser.nextToken() != null) {
                         throw new IllegalArgumentException("Could not read batch JSON");
                     }
@@ -184,11 +193,9 @@ public final class ModMathCli {
         }
     }
 
-    private static int writeBatchResults(tools.jackson.core.JsonParser parser, BufferedWriter writer)
-            throws IOException {
+    private static int writeBatchResults(tools.jackson.core.JsonParser parser, JsonGenerator generator) {
         int exitCode = 0;
-        boolean first = true;
-        writer.write('[');
+        generator.writeStartArray();
         JsonToken token;
         while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
             if (token == null) {
@@ -203,13 +210,9 @@ public final class ModMathCli {
                 result = new ErrorEnvelope(exception.getMessage());
                 exitCode = 2;
             }
-            if (!first) {
-                writer.write(',');
-            }
-            writer.write(JSON.writeValueAsString(result));
-            first = false;
+            BATCH_RESULT_WRITER.writeValue(generator, result);
         }
-        writer.write(']');
+        generator.writeEndArray();
         return exitCode;
     }
 
@@ -234,7 +237,7 @@ public final class ModMathCli {
         requireArguments(args, 2);
         ModInt value = new ModInt(number(args[1]), number(args[2]));
         BigInteger result = (args[0].equals("inverse") ? value.inverse() : value).value();
-        return new Calculation(result, result.toString());
+        return new Calculation(result, result::toString);
     }
 
     private static Calculation binary(String[] args) {
@@ -249,7 +252,7 @@ public final class ModMathCli {
             case "pow" -> value.pow(operand);
             default -> throw new IllegalArgumentException("Unknown operation");
         };
-        return new Calculation(result.value(), result.value().toString());
+        return new Calculation(result.value(), () -> result.value().toString());
     }
 
     private static Calculation gcd(String[] args) {
@@ -258,10 +261,10 @@ public final class ModMathCli {
         BigInteger b = number(args[2]);
         if (args[0].equals("gcd")) {
             BigInteger result = ModInt.gcd(a, b);
-            return new Calculation(result, result.toString());
+            return new Calculation(result, result::toString);
         }
         var result = ModInt.egcd(a, b);
-        return new Calculation(result, "gcd=" + result.gcd() + " x=" + result.x() + " y=" + result.y());
+        return new Calculation(result, () -> "gcd=" + result.gcd() + " x=" + result.x() + " y=" + result.y());
     }
 
     private static Calculation linear(String[] args) {
@@ -277,12 +280,11 @@ public final class ModMathCli {
         var solution = LinearSystems.solve(coefficients, numbers(args[2]), number(args[3]));
         var value = new SystemResult(solution.status().name().toLowerCase(Locale.ROOT),
                 solution.particular(), solution.basis());
-        String display = switch (solution.status()) {
+        return new Calculation(value, () -> switch (solution.status()) {
             case UNIQUE -> "unique solution: " + solution.particular();
             case MULTIPLE -> "multiple solutions: particular=" + solution.particular() + " basis=" + solution.basis();
             case INCONSISTENT -> "no solution";
-        };
-        return new Calculation(value, display);
+        });
     }
 
     private static Calculation crt(String[] args) {
@@ -298,9 +300,9 @@ public final class ModMathCli {
     }
 
     private static Calculation formatSolution(Optional<NumberTheory.CongruenceSolution> solution) {
-        String display = solution.map(value -> "x = " + value.remainder() + " (mod " + value.period() + ")")
-                .orElse("no solution");
-        return new Calculation(solution.orElse(null), display);
+        return new Calculation(solution.orElse(null), () -> solution
+                .map(value -> "x = " + value.remainder() + " (mod " + value.period() + ")")
+                .orElse("no solution"));
     }
 
     private static void requireArguments(String[] args, int count) {
