@@ -1,109 +1,66 @@
-# 🛡️ modMath: High-Performance Modular Arithmetic & Cryptographic Suite
+# modMath
 
-[![Python Version](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org/)
-[![CI/CD Pipeline](https://github.com/denkerito/Modular-Math/actions/workflows/pytest.yml/badge.svg)](https://github.com/denkerito/Modular-Math/actions)
-[![FastAPI](https://img.shields.io/badge/API-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
-[![Poetry](https://img.shields.io/badge/Package%20Manager-Poetry-60A5FA.svg)](https://python-poetry.org/)
+[![Java CI](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml/badge.svg)](https://github.com/dennnn1ss/Modular-Math/actions/workflows/java.yml)
 
-**modMath** is a sophisticated, production-ready Python library engineered for precision modular arithmetic, advanced number theory, and classical cryptographic operations. Built with a focus on **architectural elegance** and **mathematical rigor**, it bridges the gap between low-level algorithmic efficiency and high-level developer experience.
+modMath is a Java library for modular arithmetic, the Chinese remainder theorem, and the classical Caesar, Affine, and Vigenère ciphers. A Spring Boot application exposes the same operations over HTTP. The math library uses `BigInteger` and is independent of Spring. The classical ciphers are intended for learning.
 
----
+## Build and run
 
-## 🚀 Key Engineering Highlights
+Install JDK 21 or later. The included Maven Wrapper downloads Maven on first use.
 
-*   **⚡ Elegant Core Architecture**: Leverages Python’s operator overloading to provide an intuitive, native-feeling API for modular integers (`ModInt`).
-*   **🔐 Cryptographic Excellence**: Features a suite of optimized classical ciphers (Caesar, Affine, Vigenère) built on top of a robust modular engine.
-*   **🧮 Advanced Number Theory**: Implements high-level algorithms including the **Chinese Remainder Theorem (CRT)** and the **Extended Euclidean Algorithm** for efficient modular inversions.
-*   **🌐 Cloud-Ready API**: A fully-featured REST interface built with **FastAPI**, featuring automatic OpenAPI (Swagger) documentation and high-concurrency support.
-*   **🛠️ Professional Tooling**: 100% test coverage via `pytest`, strictly managed dependencies via `Poetry`, and a robust **GitHub Actions CI/CD** pipeline for automated quality assurance.
-
----
-
-## 🏗️ Architectural Overview
-
-### 1. The Modular Engine (`ModInt`)
-The heartbeat of the library. It isn't just a wrapper; it's a full mathematical implementation of $\mathbb{Z}/n\mathbb{Z}$ rings.
-
-```python
-from modMath import ModInt
-
-# Seamless operator overloading for native-feel arithmetic
-a, b = ModInt(5, 7), ModInt(4, 7)
-
-print(a + b)  # (2 % 7)
-print(a / b)  # (3 % 7) - Leverages Extended Euclidean Algorithm for modular inverse
-print(a ** -1) # (2 % 7) - Native support for negative exponents
+```sh
+git clone https://github.com/dennnn1ss/Modular-Math.git
+cd Modular-Math
+./mvnw verify
+./mvnw spring-boot:run
 ```
 
-### 2. Cryptographic Implementations
-Engineered with modularity in mind, allowing for easy expansion into modern public-key systems (RSA/ECC).
+On Windows PowerShell, use `./mvnw.cmd verify` and `./mvnw.cmd spring-boot:run`. To start the packaged application after `verify`, run `java -jar target/modmath-1.0.0-SNAPSHOT.jar`.
 
-```python
-from modMath import VigenereCipher, AffineCipher
+## Java library
 
-# Polyalphabetic substitution with automated index management
-vigenere = VigenereCipher(keyword="CRYPTO")
-print(vigenere.encrypt("SCALABLE ARCHITECTURE")) 
+```java
+import io.github.dennnn1ss.modmath.core.ModInt;
+import io.github.dennnn1ss.modmath.core.NumberTheory;
 
-# Linear transformation cipher E(x) = (ax + b) mod m
-affine = AffineCipher(a=5, b=8)
-print(affine.encrypt("PRODUCTION"))
+import java.math.BigInteger;
+import java.util.List;
+
+var a = new ModInt(BigInteger.valueOf(5), BigInteger.valueOf(7));
+System.out.println(a.divide(BigInteger.valueOf(4)).value()); // 3
+
+var remainders = List.of(BigInteger.TWO, BigInteger.valueOf(3), BigInteger.TWO);
+var moduli = List.of(BigInteger.valueOf(3), BigInteger.valueOf(5), BigInteger.valueOf(7));
+System.out.println(NumberTheory.chineseRemainderTheorem(remainders, moduli)); // 23
 ```
 
-### 3. Number Theory Suite
-Solving complex systems of congruences with high-efficiency algorithms.
+## REST API
 
-```python
-from modMath import chinese_remainder_theorem
+The server listens on port 8000 by default. See [Swagger UI](http://localhost:8000/docs) and the [OpenAPI document](http://localhost:8000/openapi.json).
 
-# Solve: x ≡ 2 (mod 3), x ≡ 3 (mod 5), x ≡ 2 (mod 7)
-# x = 23 (mod 105)
-print(chinese_remainder_theorem([2, 3, 2], [3, 5, 7]))
+| POST route | JSON request fields | JSON response fields |
+| --- | --- | --- |
+| `/op/add`, `/op/sub`, `/op/mul`, `/op/div`, `/op/pow` | `op1`, `op2`, `mod` | `result`, `mod` |
+| `/op/normalize`, `/op/inverse` | `op1`, `mod` | `result`, `mod` |
+| `/op/gcd` | `op1`, `op2` | `result` |
+| `/op/egcd` | `op1`, `op2` | `gcd`, `x`, `y` |
+| `/op/crt` | `remainders`, `moduli` | `result`, `modulus` |
+| `/crypto/caesar/encrypt`, `/crypto/caesar/decrypt` | `text`, `key`, optional `alphabet` | `result` |
+| `/crypto/affine/encrypt`, `/crypto/affine/decrypt` | `text`, `a`, `b`, optional `alphabet` | `result` |
+| `/crypto/vigenere/encrypt`, `/crypto/vigenere/decrypt` | `text`, `keyword`, optional `alphabet` | `result` |
+
+```sh
+curl -H 'Content-Type: application/json' \
+  -d '{"remainders":[2,3,2],"moduli":[3,5,7]}' \
+  http://localhost:8000/op/crt
+# {"result":23,"modulus":105}
 ```
 
----
-
-## 🌍 REST API: Math-as-a-Service
-
-modMath is ready for the cloud. Deploy the FastAPI service to expose mathematical operations to any frontend or external service.
-
-```bash
-# Spin up the production-grade server
-poetry run uvicorn api.main:app --host 0.0.0.0 --port 8000
+```sh
+curl -H 'Content-Type: application/json' \
+  -d '{"text":"HELLO","key":3}' \
+  http://localhost:8000/crypto/caesar/encrypt
+# {"result":"KHOOR"}
 ```
 
-**Featured Endpoints:**
-- `POST /crypto/vigenere/encrypt`: Industrial-grade polyalphabetic encryption.
-- `POST /op/crt`: High-speed congruence system solver.
-- `POST /op/inverse`: Instant modular multiplicative inverse calculation.
-
----
-
-## 🛠️ Installation & Development
-
-This project adheres to modern Python packaging standards using **Poetry**.
-
-```bash
-# Clone the enterprise-ready codebase
-git clone https://github.com/yourusername/modMath.git
-cd modMath
-
-# Initialize the hermetic virtual environment
-poetry install
-```
-
-### Quality Assurance
-Our CI/CD pipeline ensures every commit meets strict stability standards.
-```bash
-# Run the exhaustive 57-test suite
-$env:PYTHONPATH="."
-poetry run pytest
-```
-
----
-
-## 📜 License & Contribution
-
-Engineered with ❤️ by **Dennis**. 
-
-*This project is part of a professional portfolio demonstrating expertise in algorithmic design, Pythonic software architecture, and RESTful service integration.*
+The default alphabet is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`.
