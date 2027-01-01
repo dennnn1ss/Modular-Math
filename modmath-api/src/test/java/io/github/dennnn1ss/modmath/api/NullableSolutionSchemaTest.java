@@ -33,7 +33,7 @@ class NullableSolutionSchemaTest {
         assertTrue(alternatives.contains(Map.of("type", "null")));
         for (String endpoint : List.of("/op/linear-congruence", "/op/crt/generalized")) {
             String reference = JsonPath.read(document, "$.paths['" + endpoint
-                    + "'].post.responses['200'].content['*/*'].schema['$ref']");
+                    + "'].post.responses['200'].content['application/json'].schema['$ref']");
             assertEquals("#/components/schemas/LinearCongruenceResponse", reference);
         }
     }

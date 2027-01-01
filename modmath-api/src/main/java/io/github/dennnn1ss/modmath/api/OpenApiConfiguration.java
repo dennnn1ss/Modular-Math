@@ -92,6 +92,14 @@ public class OpenApiConfiguration {
             if (operation.getResponses() == null) {
                 operation.setResponses(new ApiResponses());
             }
+            ApiResponse success = operation.getResponses().get("200");
+            if (success != null && success.getContent() != null) {
+                Content content = success.getContent();
+                MediaType generated = content.remove("*/*");
+                if (generated != null && !content.containsKey("application/json")) {
+                    content.addMediaType("application/json", generated);
+                }
+            }
             operation.getResponses().addApiResponse("400", errorResponse(
                     "Invalid mathematical operation or request values", "ErrorResponse"));
             operation.getResponses().addApiResponse("422", errorResponse(
