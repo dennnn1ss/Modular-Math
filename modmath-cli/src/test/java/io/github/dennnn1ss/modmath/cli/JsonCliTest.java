@@ -206,6 +206,70 @@ class JsonCliTest {
     }
 
     @Test
+    void distinguishesSpoolFailuresFromInvalidInputAndCleansUp() {
+        for (String stage : new String[]{"create", "open", "write", "close", "read-open", "read", "late-read", "read-close"}) {
+            class FailingSpool implements ModMathCli.SpoolFiles {
+                boolean deleted;
+                final ByteArrayOutputStream data = new ByteArrayOutputStream();
+                @Override public Path create() throws IOException {
+                    if (stage.equals("create")) throw new IOException(stage);
+                    return Path.of("unused");
+                }
+                @Override public OutputStream output(Path path) throws IOException {
+                    if (stage.equals("open")) throw new IOException(stage);
+                    return new OutputStream() {
+                        @Override public void write(int value) throws IOException {
+                            if (stage.equals("write")) throw new IOException(stage);
+                            data.write(value);
+                        }
+                        @Override public void close() throws IOException {
+                            if (stage.equals("close")) throw new IOException(stage);
+                        }
+                    };
+                }
+                @Override public InputStream input(Path path) throws IOException {
+                    if (stage.equals("read-open")) throw new IOException(stage);
+                    return new InputStream() {
+                        int position;
+                        @Override public int read() throws IOException {
+                            if (stage.equals("read") || (stage.equals("late-read") && position > 0)) {
+                                throw new IOException(stage);
+                            }
+                            byte[] bytes = data.toByteArray();
+                            return position == bytes.length ? -1 : bytes[position++] & 0xff;
+                        }
+                        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                            int first = read();
+                            if (first < 0) return -1;
+                            bytes[offset] = (byte) first;
+                            return 1;
+                        }
+                        @Override public void close() throws IOException {
+                            if (stage.equals("read-close")) throw new IOException(stage);
+                        }
+                    };
+                }
+                @Override public void delete(Path path) { deleted = true; }
+            }
+            var files = new FailingSpool();
+            var bytes = new ByteArrayOutputStream();
+            try (var out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+                assertEquals(1, ModMathCli.batch(new String[]{"batch", "-"},
+                        new ByteArrayInputStream("[]".getBytes(StandardCharsets.UTF_8)), out, files), stage);
+            }
+            String output = bytes.toString(StandardCharsets.UTF_8);
+            if (stage.equals("late-read")) {
+                assertEquals("[", output);
+            } else if (stage.equals("read-close")) {
+                assertEquals("[]" + System.lineSeparator(), output);
+            } else {
+                assertEquals("{\"error\":\"Could not write or read batch temporary file\"}" + System.lineSeparator(), output, stage);
+            }
+            assertEquals(!stage.equals("create"), files.deleted, stage);
+        }
+    }
+
+    @Test
     void streamsManyBatchItemsWithoutReadingAllBytesOrClosingCallerStreams() throws NoSuchAlgorithmException {
         int count = 20_000;
         byte[] item = "{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]},".getBytes(StandardCharsets.UTF_8);

@@ -64,7 +64,7 @@ printf '%s\n' '[{"command":"inverse","args":["3","7"]},{"command":"linear","args
 
 Batch results follow input order. An invalid entry produces its own error and
 the other entries still run. If any entry fails, the process exits with code 2.
-Failure to write standard output exits with code 1.
+Failure to write standard output or use the batch temporary file exits with code 1.
 An incompatible congruence is a valid calculation with a null result. An
 incompatible linear system has the status `inconsistent`.
 

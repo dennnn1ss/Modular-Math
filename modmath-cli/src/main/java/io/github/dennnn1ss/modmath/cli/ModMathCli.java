@@ -5,6 +5,7 @@ import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.ModIntException;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
 import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -140,11 +141,58 @@ public final class ModMathCli {
         };
     }
 
+    interface SpoolFiles {
+        Path create() throws IOException;
+        OutputStream output(Path path) throws IOException;
+        InputStream input(Path path) throws IOException;
+        void delete(Path path) throws IOException;
+    }
+
+    private static final SpoolFiles SPOOL_FILES = new SpoolFiles() {
+        public Path create() throws IOException { return Files.createTempFile("modmath-batch-", ".json"); }
+        public OutputStream output(Path path) throws IOException { return Files.newOutputStream(path); }
+        public InputStream input(Path path) throws IOException { return Files.newInputStream(path); }
+        public void delete(Path path) throws IOException { Files.deleteIfExists(path); }
+    };
+
+    private static final class SpoolOutput extends FilterOutputStream {
+        boolean failed;
+        boolean closed;
+        SpoolOutput(OutputStream output) { super(output); }
+        @Override public void write(int value) throws IOException {
+            try { out.write(value); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void write(byte[] bytes, int offset, int length) throws IOException {
+            try { out.write(bytes, offset, length); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void flush() throws IOException {
+            try { out.flush(); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void close() throws IOException {
+            if (closed) return;
+            closed = true;
+            try { out.close(); } catch (IOException e) { failed = true; throw e; }
+        }
+    }
+
+    private static int spoolError(PrintStream out) {
+        return writeJsonLine(out, new ErrorEnvelope("Could not write or read batch temporary file"), 1);
+    }
+
     private static int batch(String[] args, InputStream in, PrintStream out) {
+        return batch(args, in, out, SPOOL_FILES);
+    }
+
+    static int batch(String[] args, InputStream in, PrintStream out, SpoolFiles files) {
         Path spool = null;
+        SpoolOutput spoolOutput = null;
         try {
             requireArguments(args, 1);
-            spool = Files.createTempFile("modmath-batch-", ".json");
+            try {
+                spool = files.create();
+            } catch (IOException exception) {
+                return spoolError(out);
+            }
             InputStream source = args[1].equals("-") ? new FilterInputStream(in) {
                 @Override
                 public void close() {
@@ -152,40 +200,56 @@ public final class ModMathCli {
                 }
             } : Files.newInputStream(Path.of(args[1]));
             int exitCode;
-            try (var reader = new PushbackReader(new InputStreamReader(source, StandardCharsets.UTF_8.newDecoder()), 1);
-                 OutputStream spoolOutput = Files.newOutputStream(spool);
-                 JsonGenerator generator = JSON.createGenerator(spoolOutput)) {
-                int first = reader.read();
-                if (first != -1 && first != '\uFEFF') {
-                    reader.unread(first);
+            try (var reader = new PushbackReader(new InputStreamReader(source, StandardCharsets.UTF_8.newDecoder()), 1)) {
+                try {
+                    spoolOutput = new SpoolOutput(files.output(spool));
+                } catch (IOException exception) {
+                    return spoolError(out);
                 }
-                try (var parser = JSON.createParser(reader)) {
-                    if (parser.nextToken() != JsonToken.START_ARRAY) {
-                        throw new IllegalArgumentException("Batch input must be a JSON array");
+                try (SpoolOutput output = spoolOutput;
+                     JsonGenerator generator = JSON.createGenerator(output)) {
+                    int first = reader.read();
+                    if (first != -1 && first != '\uFEFF') {
+                        reader.unread(first);
                     }
-                    exitCode = writeBatchResults(parser, generator);
-                    if (parser.nextToken() != null) {
-                        throw new IllegalArgumentException("Could not read batch JSON");
+                    try (var parser = JSON.createParser(reader)) {
+                        if (parser.nextToken() != JsonToken.START_ARRAY) {
+                            throw new IllegalArgumentException("Batch input must be a JSON array");
+                        }
+                        exitCode = writeBatchResults(parser, generator);
+                        if (parser.nextToken() != null) {
+                            throw new IllegalArgumentException("Could not read batch JSON");
+                        }
                     }
                 }
             }
-            try {
-                Files.copy(spool, out);
+            boolean published = false;
+            try (InputStream input = files.input(spool)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    published = true;
+                    out.write(buffer, 0, count);
+                    if (out.checkError()) return 1;
+                }
+                published = true;
                 byte[] newline = System.lineSeparator().getBytes(StandardCharsets.UTF_8);
                 out.write(newline, 0, newline.length);
                 return outputStatus(out, exitCode);
             } catch (IOException exception) {
-                // Output may already have been partially published.
-                return 1;
+                return published ? 1 : spoolError(out);
             }
         } catch (IOException | JacksonException exception) {
+            if (spoolOutput != null && spoolOutput.failed) return spoolError(out);
             return writeJsonLine(out, new ErrorEnvelope("Could not read batch JSON"), 2);
         } catch (IllegalArgumentException exception) {
+            if (spoolOutput != null && spoolOutput.failed) return spoolError(out);
             return writeJsonLine(out, new ErrorEnvelope(exception.getMessage()), 2);
         } finally {
             if (spool != null) {
                 try {
-                    Files.deleteIfExists(spool);
+                    files.delete(spool);
                 } catch (IOException exception) {
                     spool.toFile().deleteOnExit();
                 }
