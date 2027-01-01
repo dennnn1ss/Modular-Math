@@ -27,8 +27,6 @@ import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectReader;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -60,8 +58,6 @@ public final class ModMathCli {
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
-    private static final ObjectReader BATCH_ITEM_READER = JSON.reader()
-            .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final ObjectWriter BATCH_RESULT_WRITER = JSON.writer()
             .without(SerializationFeature.FLUSH_AFTER_WRITE_VALUE);
 
@@ -265,10 +261,9 @@ public final class ModMathCli {
             if (token == null) {
                 throw new IllegalArgumentException("Could not read batch JSON");
             }
-            JsonNode operation = BATCH_ITEM_READER.readTree(parser);
             Object result;
             try {
-                Calculation calculation = calculate(batchCommand(operation));
+                Calculation calculation = calculate(batchCommand(parser, token));
                 result = new ResultEnvelope(calculation.value());
             } catch (IllegalArgumentException | ModIntException exception) {
                 result = new ErrorEnvelope(exception.getMessage());
@@ -280,20 +275,49 @@ public final class ModMathCli {
         return exitCode;
     }
 
-    private static String[] batchCommand(JsonNode operation) {
-        if (!operation.isObject() || operation.size() != 2 || operation.get("command") == null
-                || !operation.get("command").isTextual() || operation.get("args") == null
-                || !operation.get("args").isArray()) {
+    private static String[] batchCommand(tools.jackson.core.JsonParser parser, JsonToken token) {
+        if (token != JsonToken.START_OBJECT) {
+            parser.skipChildren();
             throw new IllegalArgumentException("Each batch item must contain a command string and an args array");
         }
         List<String> command = new ArrayList<>();
-        command.add(operation.get("command").textValue());
-        for (JsonNode argument : operation.get("args")) {
-            if (!argument.isTextual()) {
-                throw new IllegalArgumentException("Batch arguments must be strings");
+        command.add(null);
+        boolean hasCommand = false;
+        boolean hasArgs = false;
+        boolean validArguments = true;
+        boolean knownFields = true;
+        int fields = 0;
+        while ((token = parser.nextToken()) != JsonToken.END_OBJECT) {
+            if (token != JsonToken.PROPERTY_NAME) {
+                throw new IllegalArgumentException("Could not read batch JSON");
             }
-            command.add(argument.textValue());
+            String name = parser.currentName();
+            fields++;
+            token = parser.nextToken();
+            if (token == null) throw new IllegalArgumentException("Could not read batch JSON");
+            if (name.equals("command") && token == JsonToken.VALUE_STRING) {
+                hasCommand = true;
+                command.set(0, parser.getText());
+            } else if (name.equals("args") && token == JsonToken.START_ARRAY) {
+                hasArgs = true;
+                while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
+                    if (token == null) throw new IllegalArgumentException("Could not read batch JSON");
+                    if (token == JsonToken.VALUE_STRING) {
+                        if (validArguments) command.add(parser.getText());
+                    } else {
+                        validArguments = false;
+                        parser.skipChildren();
+                    }
+                }
+            } else {
+                knownFields = false;
+                parser.skipChildren();
+            }
         }
+        if (!knownFields || fields != 2 || !hasCommand || !hasArgs) {
+            throw new IllegalArgumentException("Each batch item must contain a command string and an args array");
+        }
+        if (!validArguments) throw new IllegalArgumentException("Batch arguments must be strings");
         return command.toArray(String[]::new);
     }
 

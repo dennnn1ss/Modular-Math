@@ -148,6 +148,45 @@ class JsonCliTest {
     }
 
     @Test
+    void parsesFieldsInEitherOrderAndConsumesInvalidItems() {
+        String input = """
+                [
+                  {"args":["12","8"],"command":"gcd"},
+                  [{"nested":[1,2]}],
+                  {"command":"gcd","args":[{"nested":[1,2]},"8"]},
+                  {"args":[1],"command":42},
+                  {"args":["12","8"],"unknown":{"a":[{}]},"command":"gcd"},
+                  {"command":"batch","args":["-"]},
+                  {"command":"gcd","args":["12","8"]}
+                ]
+                """;
+        assertJson("""
+                [
+                  {"result":4},
+                  {"error":"Each batch item must contain a command string and an args array"},
+                  {"error":"Batch arguments must be strings"},
+                  {"error":"Each batch item must contain a command string and an args array"},
+                  {"error":"Each batch item must contain a command string and an args array"},
+                  {"error":"Unknown command: batch"},
+                  {"result":4}
+                ]
+                """, run(input, "batch", "-"), 2);
+    }
+
+    @Test
+    void rejectsDuplicateKeysAndMalformedSyntaxEvenInsideSkippedItems() {
+        for (String input : new String[]{
+                "[{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]},[{\"x\":1,\"x\":2}]]",
+                "[{\"command\":\"gcd\",\"args\":[{\"x\":1,\"x\":2}]}]",
+                "[{\"command\":\"gcd\",\"args\":[],\"extra\":{\"x\":1,\"x\":2}}]",
+                "[{\"command\":\"gcd\",\"args\":[{\"x\":1,}]}]",
+                "[[1,2],{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]}] true"
+        }) {
+            assertJson("{\"error\":\"Could not read batch JSON\"}", run(input, "batch", "-"), 2);
+        }
+    }
+
+    @Test
     void readsUtf8FilesAndLeavesStdinOpen(@TempDir Path temp) throws IOException {
         String batch = "[{\"command\":\"gcd\",\"args\":[\"12\",\"8\"]}]";
         Path file = temp.resolve("batch.json");
