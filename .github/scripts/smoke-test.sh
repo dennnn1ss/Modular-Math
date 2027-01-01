@@ -9,7 +9,7 @@ find_jar() {
     shopt -s nullglob
     for jar in "$repo_dir/$module"/target/"$module"-*.jar; do
         case "$jar" in
-            *-sources.jar|*-javadoc.jar|*-tests.jar) continue ;;
+            *-sources.jar|*-javadoc.jar|*-tests.jar|*-shaded.jar) continue ;;
         esac
         candidates+=("$jar")
     done
