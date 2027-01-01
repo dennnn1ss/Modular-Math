@@ -12,6 +12,11 @@ import static io.github.dennnn1ss.modmath.api.ApiModels.*;
 
 @RestController
 public class MathController {
+    private final ApiLimits limits;
+
+    public MathController(ApiLimits limits) {
+        this.limits = limits;
+    }
 
     @PostMapping("/op/add")
     public ModMathResponse add(@Valid @RequestBody Operation data) {
@@ -62,12 +67,14 @@ public class MathController {
 
     @PostMapping("/op/crt")
     public CRTResponse crt(@Valid @RequestBody CRTRequest data) {
+        checkCrtLimit(data);
         var solution = NumberTheory.solveCoprimeChineseRemainder(data.remainders(), data.moduli());
         return new CRTResponse(solution.remainder(), solution.period());
     }
 
     @PostMapping("/op/crt/generalized")
     public LinearCongruenceResponse generalizedCrt(@Valid @RequestBody CRTRequest data) {
+        checkCrtLimit(data);
         var solution = NumberTheory.solveChineseRemainder(data.remainders(), data.moduli());
         return new LinearCongruenceResponse(solution.orElse(null));
     }
@@ -80,14 +87,25 @@ public class MathController {
 
     @PostMapping("/op/linear-system")
     public LinearSystemResponse linearSystem(@Valid @RequestBody LinearSystemRequest data) {
-        if (data.coefficients().size() > MAX_LINEAR_SYSTEM_DIMENSION
-                || data.coefficients().stream().anyMatch(row -> row.size() > MAX_LINEAR_SYSTEM_DIMENSION)) {
+        if (data.mod().toString().length() > limits.linearModulusDigits()) {
+            throw new IllegalArgumentException("Linear system modulus must have at most "
+                    + limits.linearModulusDigits() + " digits");
+        }
+        if (data.coefficients().size() > limits.linearDimension()
+                || data.constants().size() > limits.linearDimension()
+                || data.coefficients().stream().anyMatch(row -> row.size() > limits.linearDimension())) {
             throw new IllegalArgumentException("Linear system must have at most "
-                    + MAX_LINEAR_SYSTEM_DIMENSION + " rows and columns");
+                    + limits.linearDimension() + " rows and columns");
         }
         var solution = LinearSystems.solve(data.coefficients(), data.constants(), data.mod());
         return new LinearSystemResponse(solution.status().name().toLowerCase(Locale.ROOT),
                 solution.particular(), solution.basis());
+    }
+
+    private void checkCrtLimit(CRTRequest data) {
+        if (data.remainders().size() > limits.crtCount() || data.moduli().size() > limits.crtCount()) {
+            throw new IllegalArgumentException("CRT must have at most " + limits.crtCount() + " congruences");
+        }
     }
 
     private ModMathResponse response(ModInt result) {

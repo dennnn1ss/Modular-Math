@@ -20,8 +20,8 @@ public final class ApiModels {
                              @NotNull List<@NotNull BigInteger> moduli) {}
     public record LinearCongruenceRequest(@NotNull BigInteger a, @NotNull BigInteger b,
                                           @NotNull @DecimalMin(value = "1", inclusive = false) BigInteger mod) {}
-    public record LinearSystemRequest(@NotNull @Schema(description = "At most " + MAX_LINEAR_SYSTEM_DIMENSION + " rows, each with at most " + MAX_LINEAR_SYSTEM_DIMENSION + " coefficients.") List<@NotNull List<@NotNull BigInteger>> coefficients,
-                                      @NotNull @Schema(description = "One constant per row, at most " + MAX_LINEAR_SYSTEM_DIMENSION + ".") List<@NotNull BigInteger> constants,
+    public record LinearSystemRequest(@NotNull @Schema(description = "Rows of coefficients, bounded by the configured linear dimension.") List<@NotNull List<@NotNull BigInteger>> coefficients,
+                                      @NotNull @Schema(description = "One constant per row, bounded by the configured linear dimension.") List<@NotNull BigInteger> constants,
                                       @NotNull @DecimalMin(value = "1", inclusive = false) BigInteger mod) {}
 
     public static class CaesarRequest {

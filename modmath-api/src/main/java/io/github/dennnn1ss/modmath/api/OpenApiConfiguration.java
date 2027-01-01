@@ -14,10 +14,20 @@ import java.util.Set;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import static io.github.dennnn1ss.modmath.api.ApiModels.MAX_LINEAR_SYSTEM_DIMENSION;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Configuration
 public class OpenApiConfiguration {
+    private final ApiLimits limits;
+
+    public OpenApiConfiguration() {
+        this(new ApiLimits(1048576, 1000, 128, 128, 128, 16384, 4096, 4096));
+    }
+
+    @Autowired
+    public OpenApiConfiguration(ApiLimits limits) {
+        this.limits = limits;
+    }
     @Bean
     OpenApiCustomizer documentApiContracts() {
         return api -> {
@@ -37,34 +47,81 @@ public class OpenApiConfiguration {
             if (request != null && request.getProperties() != null) {
                 Schema<?> coefficients = (Schema<?>) request.getProperties().get("coefficients");
                 if (coefficients != null) {
-                    coefficients.setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                    coefficients.setMaxItems(limits.linearDimension());
                     if (coefficients.getItems() != null) {
-                        coefficients.getItems().setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                        coefficients.getItems().setMaxItems(limits.linearDimension());
                     }
                 }
                 Schema<?> constants = (Schema<?>) request.getProperties().get("constants");
                 if (constants != null) {
-                    constants.setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                    constants.setMaxItems(limits.linearDimension());
                 }
             }
+            Schema<?> crt = schemas.get("CRTRequest");
+            if (crt != null && crt.getProperties() != null) {
+                for (String field : List.of("remainders", "moduli")) {
+                    Schema<?> array = (Schema<?>) crt.getProperties().get(field);
+                    if (array != null) array.setMaxItems(limits.crtCount());
+                }
+            }
+            documentCipherLengths(schemas.get("CaesarRequest"));
+            documentCipherLengths(schemas.get("AffineRequest"));
+            documentCipherLengths(schemas.get("VigenereRequest"));
             for (String name : List.of("Operation", "UnaryOperation", "IntOperation", "CRTRequest",
                     "LinearCongruenceRequest", "LinearSystemRequest", "CaesarRequest", "AffineRequest")) {
                 documentIntegerInputs(schemas.get(name));
             }
+            if (request != null && request.getProperties() != null) {
+                Schema<?> mod = (Schema<?>) request.getProperties().get("mod");
+                if (mod != null) {
+                    mod.setDescription("Prime modulus. At most " + limits.linearModulusDigits()
+                            + " decimal digits, also subject to the general integer limit of "
+                            + limits.integerDigits() + ".");
+                }
+            }
             documentErrors(api);
+            documentBodyLimit(api);
         };
     }
 
-    private static void documentIntegerInputs(Schema<?> schema) {
+    private void documentCipherLengths(Schema<?> schema) {
+        if (schema == null || schema.getProperties() == null) return;
+        for (String field : List.of("text", "alphabet", "keyword")) {
+            Schema<?> property = (Schema<?>) schema.getProperties().get(field);
+            if (property == null) continue;
+            int max = switch (field) {
+                case "text" -> limits.textLength();
+                case "alphabet" -> limits.alphabetLength();
+                default -> limits.keywordLength();
+            };
+            property.setMaxLength(max);
+            property.setDescription("At most " + max + " UTF-16 code units.");
+        }
+    }
+
+    private void documentIntegerInputs(Schema<?> schema) {
         if (schema == null) return;
         if ("integer".equals(schema.getType()) || schema.getTypes() != null && schema.getTypes().contains("integer")) {
             schema.setDescription("Canonical input is a JSON integer. The JSON mapper also accepts numeric strings, "
-                    + "integral numbers and booleans (true = 1, false = 0).");
+                    + "integral numbers and booleans (true = 1, false = 0). At most " + limits.integerDigits()
+                    + " mantissa and expanded integer digits, with exponent magnitude at most " + limits.integerDigits() + ".");
         }
         if (schema.getProperties() != null) {
             schema.getProperties().values().forEach(value -> documentIntegerInputs((Schema<?>) value));
         }
         documentIntegerInputs(schema.getItems());
+    }
+
+    private void documentBodyLimit(OpenAPI api) {
+        if (api.getPaths() == null) return;
+        api.getPaths().forEach((path, item) -> {
+            if (!isMathOrCipherPath(path) || item.getPost() == null) return;
+            var operation = item.getPost();
+            String description = operation.getDescription();
+            String limit = "Request bodies are limited to " + limits.bodyBytes()
+                    + " bytes. Duplicate JSON field names are rejected with HTTP 422.";
+            operation.setDescription(description == null ? limit : description + "\n\n" + limit);
+        });
     }
 
     private static void documentErrors(OpenAPI api) {
@@ -102,6 +159,8 @@ public class OpenApiConfiguration {
             }
             operation.getResponses().addApiResponse("400", errorResponse(
                     "Invalid mathematical operation or request values", "ErrorResponse"));
+            operation.getResponses().addApiResponse("413", errorResponse(
+                    "Request body exceeds the configured byte limit", "ErrorResponse"));
             operation.getResponses().addApiResponse("422", errorResponse(
                     "Request field validation failed or the JSON body could not be read", "ValidationResponse"));
         });

@@ -31,12 +31,50 @@ public class ApiExceptionHandler {
     public ResponseEntity<ValidationResponse> invalidFields(MethodArgumentNotValidException exception) {
         List<ValidationIssue> issues = new ArrayList<>();
         for (var field : exception.getBindingResult().getFieldErrors()) {
-            boolean missing = "NotNull".equals(field.getCode());
-            String type = missing ? "missing" : "greater_than";
-            String message = missing ? "Field required" : "Input should be greater than 1";
+            var constraint = constraintAttributes(field);
+            String bound = String.valueOf(constraint.getOrDefault("value", "the limit"));
+            boolean inclusive = Boolean.TRUE.equals(constraint.get("inclusive"));
+            String type;
+            String message;
+            switch (String.valueOf(field.getCode())) {
+                case "NotNull" -> { type = "missing"; message = "Field required"; }
+                case "NotBlank" -> { type = "not_blank"; message = "Input must not be blank"; }
+                case "NotEmpty" -> { type = "not_empty"; message = "Input must not be empty"; }
+                case "Min", "DecimalMin" -> {
+                    boolean greaterOrEqual = "Min".equals(field.getCode()) || inclusive;
+                    type = greaterOrEqual ? "greater_than_equal" : "greater_than";
+                    message = "Input should be greater than " + (greaterOrEqual ? "or equal to " : "") + bound;
+                }
+                case "Max", "DecimalMax" -> {
+                    boolean lessOrEqual = "Max".equals(field.getCode()) || inclusive;
+                    type = lessOrEqual ? "less_than_equal" : "less_than";
+                    message = "Input should be less than " + (lessOrEqual ? "or equal to " : "") + bound;
+                }
+                case "Size" -> {
+                    type = "size";
+                    message = "Input size must be between " + constraint.getOrDefault("min", "the minimum")
+                            + " and " + constraint.getOrDefault("max", "the maximum");
+                }
+                default -> {
+                    type = "validation_error";
+                    message = field.getDefaultMessage() == null ? "Invalid value" : field.getDefaultMessage();
+                }
+            }
             issues.add(new ValidationIssue(type, List.of("body", field.getField()), message, field.getRejectedValue()));
         }
+        for (var error : exception.getBindingResult().getGlobalErrors()) {
+            issues.add(new ValidationIssue("validation_error", List.of("body"),
+                    error.getDefaultMessage() == null ? "Invalid value" : error.getDefaultMessage(), null));
+        }
         return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(new ValidationResponse(issues));
+    }
+
+    private static java.util.Map<String, Object> constraintAttributes(org.springframework.validation.FieldError field) {
+        if (field.contains(jakarta.validation.ConstraintViolation.class)) {
+            jakarta.validation.ConstraintViolation<?> violation = field.unwrap(jakarta.validation.ConstraintViolation.class);
+            return violation.getConstraintDescriptor().getAttributes();
+        }
+        return java.util.Map.of();
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
