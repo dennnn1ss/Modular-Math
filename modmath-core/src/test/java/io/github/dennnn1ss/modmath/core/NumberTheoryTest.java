@@ -27,6 +27,26 @@ class NumberTheoryTest {
     }
 
     @Test
+    void returnsTheStrictCrtPeriodAlongsideTheCanonicalRemainder() {
+        var result = NumberTheory.solveCoprimeChineseRemainder(
+                new LinkedList<>(numbers(-1, 3, 2)), new LinkedList<>(numbers(3, 5, 7)));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(23), BigInteger.valueOf(105)), result);
+        assertEquals(result.remainder(), NumberTheory.chineseRemainderTheorem(numbers(-1, 3, 2), numbers(3, 5, 7)));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(4), BigInteger.valueOf(5)),
+                NumberTheory.solveCoprimeChineseRemainder(numbers(-1), numbers(5)));
+    }
+
+    @Test
+    void preservesStrictCrtValidationOrder() {
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.solveCoprimeChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertEquals("Moduli must be pairwise coprime, but gcd(6, 9) != 1", error.getMessage());
+        var original = assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.chineseRemainderTheorem(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertEquals(error.getMessage(), original.getMessage());
+    }
+
+    @Test
     void solvesLinearCongruencesWithSignedAndUnboundedCoefficients() {
         BigInteger scale = BigInteger.TEN.pow(35);
         assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(6), BigInteger.valueOf(7)),

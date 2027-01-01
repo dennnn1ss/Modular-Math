@@ -382,9 +382,7 @@ public final class ModMathCli {
         if (args[0].equals("crt-generalized")) {
             return formatSolution(NumberTheory.solveChineseRemainder(remainders, moduli));
         }
-        BigInteger remainder = NumberTheory.chineseRemainderTheorem(remainders, moduli);
-        BigInteger period = moduli.stream().reduce(BigInteger.ONE, BigInteger::multiply);
-        return formatSolution(Optional.of(new NumberTheory.CongruenceSolution(remainder, period)));
+        return formatSolution(Optional.of(NumberTheory.solveCoprimeChineseRemainder(remainders, moduli)));
     }
 
     private static Calculation formatSolution(Optional<NumberTheory.CongruenceSolution> solution) {

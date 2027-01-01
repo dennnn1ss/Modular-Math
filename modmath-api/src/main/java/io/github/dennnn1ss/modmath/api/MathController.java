@@ -4,7 +4,6 @@ import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
 import jakarta.validation.Valid;
-import java.math.BigInteger;
 import java.util.Locale;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -63,9 +62,8 @@ public class MathController {
 
     @PostMapping("/op/crt")
     public CRTResponse crt(@Valid @RequestBody CRTRequest data) {
-        BigInteger result = NumberTheory.chineseRemainderTheorem(data.remainders(), data.moduli());
-        BigInteger modulus = data.moduli().stream().reduce(BigInteger.ONE, BigInteger::multiply);
-        return new CRTResponse(result, modulus);
+        var solution = NumberTheory.solveCoprimeChineseRemainder(data.remainders(), data.moduli());
+        return new CRTResponse(solution.remainder(), solution.period());
     }
 
     @PostMapping("/op/crt/generalized")

@@ -74,6 +74,11 @@ public final class NumberTheory {
 
     /** Solves simultaneous congruences with pairwise coprime moduli. */
     public static BigInteger chineseRemainderTheorem(List<BigInteger> remainders, List<BigInteger> moduli) {
+        return solveCoprimeChineseRemainder(remainders, moduli).remainder();
+    }
+
+    /** Solves simultaneous congruences with pairwise coprime moduli, returning the product as the period. */
+    public static CongruenceSolution solveCoprimeChineseRemainder(List<BigInteger> remainders, List<BigInteger> moduli) {
         if (remainders.size() != moduli.size()) {
             throw new IllegalArgumentException("Remainders and moduli lists must have the same length");
         }
@@ -104,6 +109,6 @@ public final class NumberTheory {
             BigInteger inverse = partialModulus.modInverse(modulus);
             result = result.add(remainderIterator.next().multiply(partialModulus).multiply(inverse));
         }
-        return result.mod(totalModulus);
+        return new CongruenceSolution(result.mod(totalModulus), totalModulus);
     }
 }
