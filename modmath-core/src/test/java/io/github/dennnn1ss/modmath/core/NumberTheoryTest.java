@@ -37,6 +37,23 @@ class NumberTheoryTest {
     }
 
     @Test
+    void checksCoprimeModuliAcrossConcatenatedLists() {
+        var moduli = new LinkedList<>(numbers(3, 5));
+        moduli.addAll(numbers(7, 11, 13));
+        var remainders = new LinkedList<>(numbers(-1, -1));
+        remainders.addAll(numbers(-1, -1, -1));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(15014), BigInteger.valueOf(15015)),
+                NumberTheory.solveCoprimeChineseRemainder(remainders, moduli));
+
+        // The last modulus shares factors with two earlier moduli.
+        moduli.add(BigInteger.valueOf(77));
+        remainders.add(BigInteger.ZERO);
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.solveCoprimeChineseRemainder(remainders, moduli));
+        assertEquals("Moduli must be pairwise coprime, but gcd(7, 77) != 1", error.getMessage());
+    }
+
+    @Test
     void preservesStrictCrtValidationOrder() {
         var error = assertThrows(IllegalArgumentException.class,
                 () -> NumberTheory.solveCoprimeChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
@@ -99,6 +116,28 @@ class NumberTheoryTest {
         assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(14), BigInteger.valueOf(18)),
                 NumberTheory.solveChineseRemainder(new LinkedList<>(numbers(2, 5, 14)),
                         new LinkedList<>(numbers(6, 9, 18))).orElseThrow());
+    }
+
+    @Test
+    void validatesNullInputsConsistentlyForBothCrtVariants() {
+        for (boolean strict : new boolean[] {false, true}) {
+            java.util.function.BiConsumer<List<BigInteger>, List<BigInteger>> solve = (r, m) -> {
+                if (strict) {
+                    NumberTheory.solveCoprimeChineseRemainder(r, m);
+                } else {
+                    NumberTheory.solveChineseRemainder(r, m);
+                }
+            };
+            assertEquals("Remainders and moduli lists cannot be null",
+                    assertThrows(IllegalArgumentException.class, () -> solve.accept(null, numbers(3))).getMessage());
+            assertThrows(IllegalArgumentException.class, () -> solve.accept(numbers(1), null));
+            assertEquals("Remainders cannot contain null", assertThrows(IllegalArgumentException.class,
+                    () -> solve.accept(new LinkedList<>(Arrays.asList(BigInteger.ONE, null)),
+                            new LinkedList<>(numbers(3, 5)))).getMessage());
+            assertEquals("Modulus must be greater than 1, got null", assertThrows(InvalidModError.class,
+                    () -> solve.accept(new LinkedList<>(numbers(1, 2)),
+                            new LinkedList<>(Arrays.asList(BigInteger.valueOf(3), null)))).getMessage());
+        }
     }
 
     @Test

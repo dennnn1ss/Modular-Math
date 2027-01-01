@@ -1,33 +1,108 @@
 package io.github.dennnn1ss.modmath.core;
 
 import java.math.BigInteger;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.RandomAccess;
 
 /** Solves linear systems over a prime field. */
 public final class LinearSystems {
     private LinearSystems() {}
 
+    /** The number of solutions over the field. */
     public enum Status {
-        UNIQUE, MULTIPLE, INCONSISTENT
+        /** Exactly one solution. */
+        UNIQUE,
+        /** More than one solution. */
+        MULTIPLE,
+        /** No solution. */
+        INCONSISTENT
     }
 
-    /** A particular solution and a basis for the homogeneous system. */
+    /**
+     * A particular solution and a basis for the homogeneous system. For a
+     * consistent system, all solutions are the particular vector plus any
+     * linear combination of the basis vectors. For an inconsistent system,
+     * both lists are empty.
+     *
+     * <p>The basis returned by {@link #solve} is an immutable lazy list.
+     * Its vectors are ordered by increasing free column and support constant-time
+     * indexed access. Iterating or serializing every coordinate still takes
+     * time proportional to the number of basis entries.
+     * @param status consistency and uniqueness of the system
+     * @param particular canonical particular vector, or empty if inconsistent
+     * @param basis homogeneous basis vectors, or empty if unique or inconsistent
+     */
     public record Solution(Status status, List<BigInteger> particular, List<List<BigInteger>> basis) {
+        /**
+         * Creates a solution with immutable lists.
+         * @param status solution status
+         * @param particular particular vector
+         * @param basis homogeneous basis vectors
+         */
         public Solution {
             particular = List.copyOf(particular);
-            basis = basis.stream().map(List::copyOf).toList();
+            // The private lazy basis owns its data and is already immutable.
+            if (!(basis instanceof LazyBasis)) {
+                basis = basis.stream().map(List::copyOf).toList();
+            }
+        }
+    }
+
+    /**
+     * A solution summary without the homogeneous basis.
+     * @param status consistency and uniqueness of the system
+     * @param particular canonical particular vector, or empty if inconsistent
+     */
+    public record ParticularSolution(Status status, List<BigInteger> particular) {
+        /**
+         * Creates a summary with an immutable particular vector.
+         * @param status solution status
+         * @param particular particular vector
+         */
+        public ParticularSolution {
+            particular = List.copyOf(particular);
         }
     }
 
     /**
      * Solves coefficients * x = constants modulo a prime. The coefficient matrix
      * must have at least one row and one column.
+     * Entries may be signed and are reduced modulo the prime. The modulus is
+     * tested for probable primality with certainty 100.
+     * @param coefficients rectangular matrix with one row per equation
+     * @param constants one right-hand side per row
+     * @param mod prime modulus
+     * @return the status, particular vector and lazy homogeneous basis
+     * @throws IllegalArgumentException if the input is null, empty, ragged,
+     *         contains null entries, or the modulus is not a positive probable prime
      */
     public static Solution solve(List<List<BigInteger>> coefficients, List<BigInteger> constants,
                                  BigInteger mod) {
-        if (mod == null || mod.signum() <= 0 || !mod.isProbablePrime(100)) {
+        return solve(coefficients, constants, mod, true);
+    }
+
+    /**
+     * Solves the system without constructing a homogeneous basis. The input
+     * contract and status values are the same as for {@link #solve}.
+     * @param coefficients rectangular, nonempty matrix
+     * @param constants one right-hand side per row
+     * @param mod prime modulus
+     * @return the status and canonical particular vector
+     * @throws IllegalArgumentException if the input is invalid
+     */
+    public static ParticularSolution solveParticular(List<List<BigInteger>> coefficients,
+                                                     List<BigInteger> constants, BigInteger mod) {
+        Solution solution = solve(coefficients, constants, mod, false);
+        return new ParticularSolution(solution.status(), solution.particular());
+    }
+
+    private static Solution solve(List<List<BigInteger>> coefficients, List<BigInteger> constants,
+                                  BigInteger mod, boolean includeBasis) {
+        if (mod == null || mod.signum() <= 0) {
             throw new IllegalArgumentException("Modulus must be prime");
         }
         if (coefficients == null || constants == null || coefficients.isEmpty()
@@ -37,6 +112,30 @@ public final class LinearSystems {
         }
         int rows = coefficients.size();
         int columns = coefficients.get(0).size();
+        if (columns == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Matrix is too wide for an augmented column");
+        }
+        // Validate the entire shape before traversing entries or allocating a dense matrix.
+        for (List<BigInteger> values : coefficients) {
+            if (values == null || values.size() != columns) {
+                throw new IllegalArgumentException("Matrix must be rectangular and entries must be nonnull");
+            }
+        }
+        for (List<BigInteger> values : coefficients) {
+            for (BigInteger value : values) {
+                if (value == null) {
+                    throw new IllegalArgumentException("Matrix entries must be nonnull");
+                }
+            }
+        }
+        for (BigInteger constant : constants) {
+            if (constant == null) {
+                throw new IllegalArgumentException("Matrix must be rectangular and entries must be nonnull");
+            }
+        }
+        if (!mod.isProbablePrime(100)) {
+            throw new IllegalArgumentException("Modulus must be prime");
+        }
         boolean small = mod.bitLength() <= 31;
         BigInteger[][] matrix = small ? null : new BigInteger[rows][columns + 1];
         long[][] smallMatrix = small ? new long[rows][columns + 1] : null;
@@ -44,14 +143,8 @@ public final class LinearSystems {
         int row = 0;
         for (List<BigInteger> values : coefficients) {
             BigInteger constant = constantIterator.next();
-            if (values == null || values.size() != columns || constant == null) {
-                throw new IllegalArgumentException("Matrix must be rectangular and entries must be nonnull");
-            }
             int column = 0;
             for (BigInteger value : values) {
-                if (value == null) {
-                    throw new IllegalArgumentException("Matrix entries must be nonnull");
-                }
                 BigInteger normalized = value.mod(mod);
                 if (small) smallMatrix[row][column] = normalized.longValueExact();
                 else matrix[row][column] = normalized;
@@ -76,26 +169,96 @@ public final class LinearSystems {
         }
         BigInteger[] particular = new BigInteger[columns];
         Arrays.fill(particular, BigInteger.ZERO);
-        boolean[] pivotColumns = new boolean[columns];
         for (int r = 0; r < pivots.size(); r++) {
             int pivot = pivots.get(r);
-            pivotColumns[pivot] = true;
             particular[pivot] = entry.get(r, columns);
         }
-        List<List<BigInteger>> basis = new ArrayList<>();
-        for (int column = 0; column < columns; column++) {
-            if (pivotColumns[column]) {
-                continue;
+        Status status = pivots.size() == columns ? Status.UNIQUE : Status.MULTIPLE;
+        List<List<BigInteger>> basis = includeBasis && status == Status.MULTIPLE
+                ? new LazyBasis(columns, pivots, smallMatrix, matrix, mod)
+                : List.of();
+        return new Solution(status, List.of(particular), basis);
+    }
+
+    // Owns only the pivot/free coefficients needed for the basis. The reduced
+    // matrix is not retained after solving.
+    private static final class LazyBasis extends AbstractList<List<BigInteger>> implements RandomAccess {
+        private final int[] pivotRows;
+        private final int[] freeColumns;
+        private final long[][] smallRows;
+        private final BigInteger[][] bigRows;
+        private final BigInteger mod;
+        private final long smallMod;
+
+        private LazyBasis(int columns, List<Integer> pivots, long[][] smallMatrix,
+                          BigInteger[][] matrix, BigInteger mod) {
+            this.mod = mod;
+            this.smallMod = smallMatrix == null ? 0 : mod.longValueExact();
+            pivotRows = new int[columns];
+            Arrays.fill(pivotRows, -1);
+            for (int row = 0; row < pivots.size(); row++) {
+                pivotRows[pivots.get(row)] = row;
             }
-            BigInteger[] direction = new BigInteger[columns];
-            Arrays.fill(direction, BigInteger.ZERO);
-            direction[column] = BigInteger.ONE;
-            for (int r = 0; r < pivots.size(); r++) {
-                direction[pivots.get(r)] = entry.get(r, column).negate().mod(mod);
+            freeColumns = new int[columns - pivots.size()];
+            int index = 0;
+            for (int column = 0; column < columns; column++) {
+                if (pivotRows[column] < 0) {
+                    freeColumns[index++] = column;
+                }
             }
-            basis.add(List.of(direction));
+            smallRows = smallMatrix == null ? null : new long[pivots.size()][freeColumns.length];
+            bigRows = matrix == null ? null : new BigInteger[pivots.size()][freeColumns.length];
+            for (int row = 0; row < pivots.size(); row++) {
+                for (int free = 0; free < freeColumns.length; free++) {
+                    int column = freeColumns[free];
+                    if (smallRows != null) smallRows[row][free] = smallMatrix[row][column];
+                    else bigRows[row][free] = matrix[row][column];
+                }
+            }
         }
-        return new Solution(basis.isEmpty() ? Status.UNIQUE : Status.MULTIPLE, List.of(particular), basis);
+
+        @Override
+        public int size() {
+            return freeColumns.length;
+        }
+
+        @Override
+        public List<BigInteger> get(int index) {
+            return new LazyDirection(this, Objects.checkIndex(index, size()));
+        }
+
+        private BigInteger coordinate(int free, int column) {
+            int row = pivotRows[Objects.checkIndex(column, pivotRows.length)];
+            if (row < 0) {
+                return column == freeColumns[free] ? BigInteger.ONE : BigInteger.ZERO;
+            }
+            if (smallRows != null) {
+                long value = smallRows[row][free];
+                return value == 0 ? BigInteger.ZERO : BigInteger.valueOf(smallMod - value);
+            }
+            BigInteger value = bigRows[row][free];
+            return value.signum() == 0 ? BigInteger.ZERO : mod.subtract(value);
+        }
+    }
+
+    private static final class LazyDirection extends AbstractList<BigInteger> implements RandomAccess {
+        private final LazyBasis basis;
+        private final int free;
+
+        private LazyDirection(LazyBasis basis, int free) {
+            this.basis = basis;
+            this.free = free;
+        }
+
+        @Override
+        public int size() {
+            return basis.pivotRows.length;
+        }
+
+        @Override
+        public BigInteger get(int index) {
+            return basis.coordinate(free, index);
+        }
     }
 
     // Every value is canonical. With p <= Integer.MAX_VALUE, a*b and
@@ -161,10 +324,12 @@ public final class LinearSystems {
             BigInteger[] swapped = matrix[pivotRow];
             matrix[pivotRow] = matrix[selected];
             matrix[selected] = swapped;
-            BigInteger inverse = matrix[pivotRow][column].modInverse(mod);
-            matrix[pivotRow][column] = BigInteger.ONE;
-            for (int j = column + 1; j <= columns; j++) {
-                matrix[pivotRow][j] = matrix[pivotRow][j].multiply(inverse).mod(mod);
+            if (!matrix[pivotRow][column].equals(BigInteger.ONE)) {
+                BigInteger inverse = matrix[pivotRow][column].modInverse(mod);
+                matrix[pivotRow][column] = BigInteger.ONE;
+                for (int j = column + 1; j <= columns; j++) {
+                    matrix[pivotRow][j] = matrix[pivotRow][j].multiply(inverse).mod(mod);
+                }
             }
             for (int row = 0; row < rows; row++) {
                 if (row == pivotRow || matrix[row][column].signum() == 0) {

@@ -52,7 +52,8 @@ class ModIntTest {
         assertEquals(new ModInt(4, 7), two.pow(n(-1)));
         assertEquals(new ModInt(2, 7), two.pow(n(-2)));
         assertEquals(new ModInt(4, 11), new ModInt(3, 11).inverse());
-        assertThrows(InvalidInverseError.class, () -> new ModInt(2, 8).inverse());
+        assertEquals("Value and modulus must be coprime, got 2 and 8",
+                assertThrows(InvalidInverseError.class, () -> new ModInt(2, 8).inverse()).getMessage());
         assertThrows(InvalidInverseError.class, () -> new ModInt(2, 8).pow(n(-1)));
     }
 
