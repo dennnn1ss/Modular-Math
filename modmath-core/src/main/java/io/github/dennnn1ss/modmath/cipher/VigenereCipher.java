@@ -5,12 +5,25 @@ public final class VigenereCipher {
     private final Alphabet alphabet;
     private final int[] shifts;
 
+    /**
+     * Creates a cipher using the uppercase Latin alphabet.
+     *
+     * @param keyword nonempty sequence of alphabet symbols
+     * @throws IllegalArgumentException if the keyword is invalid
+     */
     public VigenereCipher(String keyword) {
         this(keyword, Alphabet.DEFAULT);
     }
 
+    /**
+     * Creates a cipher over the given alphabet.
+     *
+     * @param keyword nonempty sequence of alphabet symbols
+     * @param alphabet nonempty sequence of distinct Unicode code points
+     * @throws IllegalArgumentException if the alphabet or keyword is invalid
+     */
     public VigenereCipher(String keyword, String alphabet) {
-        this.alphabet = new Alphabet(alphabet);
+        this.alphabet = Alphabet.of(alphabet);
         if (keyword == null || keyword.isEmpty()) {
             throw new IllegalArgumentException("Keyword cannot be empty");
         }
@@ -26,10 +39,26 @@ public final class VigenereCipher {
         }
     }
 
+    /**
+     * Encrypts text, leaving symbols outside the alphabet unchanged. Only alphabet symbols advance the keyword.
+     *
+     * @param text text containing valid Unicode code points
+     * @return transformed text
+     * @throws IllegalArgumentException if the text contains an isolated surrogate
+     * @throws io.github.dennnn1ss.modmath.core.InvalidModError if a symbol is processed with a singleton alphabet
+     */
     public String encrypt(String text) {
         return transform(text, true);
     }
 
+    /**
+     * Decrypts text, leaving symbols outside the alphabet unchanged. Only alphabet symbols advance the keyword.
+     *
+     * @param text text containing valid Unicode code points
+     * @return transformed text
+     * @throws IllegalArgumentException if the text contains an isolated surrogate
+     * @throws io.github.dennnn1ss.modmath.core.InvalidModError if a symbol is processed with a singleton alphabet
+     */
     public String decrypt(String text) {
         return transform(text, false);
     }

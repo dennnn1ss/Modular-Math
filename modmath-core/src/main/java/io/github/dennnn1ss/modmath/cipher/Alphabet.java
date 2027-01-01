@@ -7,9 +7,10 @@ import java.util.function.IntUnaryOperator;
 
 final class Alphabet {
     static final String DEFAULT = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static final Alphabet DEFAULT_ALPHABET = new Alphabet(DEFAULT);
 
     private final int[] symbols;
-    private final Map<Integer, Integer> indices = new HashMap<>();
+    private final Map<Integer, Integer> indices;
 
     Alphabet(String alphabet) {
         if (alphabet == null || alphabet.isEmpty()) {
@@ -17,12 +18,18 @@ final class Alphabet {
         }
         requireValidUnicode(alphabet, "Alphabet");
         symbols = alphabet.codePoints().toArray();
+        Map<Integer, Integer> indices = new HashMap<>();
         for (int i = 0; i < symbols.length; i++) {
             if (indices.putIfAbsent(symbols[i], i) != null) {
                 throw new IllegalArgumentException("Alphabet contains duplicate code point U+"
                         + String.format(java.util.Locale.ROOT, "%04X", symbols[i]));
             }
         }
+        this.indices = Map.copyOf(indices);
+    }
+
+    static Alphabet of(String alphabet) {
+        return DEFAULT.equals(alphabet) ? DEFAULT_ALPHABET : new Alphabet(alphabet);
     }
 
     int size() {
