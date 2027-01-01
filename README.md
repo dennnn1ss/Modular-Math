@@ -137,7 +137,8 @@ curl -H 'Content-Type: application/json' \
 ```
 
 The default alphabet is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`. A custom alphabet must
-contain distinct Unicode code points.
+contain distinct Unicode code points. Text, alphabets, and Vigenère keywords
+must use valid Unicode characters. An isolated UTF-16 surrogate is rejected.
 
 The linear congruence endpoint solves `a × x ≡ b (mod mod)`. For
 `{"a":6,"b":8,"mod":14}` it returns `{"solution":{"remainder":6,"period":7}}`.

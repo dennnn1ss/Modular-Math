@@ -15,6 +15,7 @@ final class Alphabet {
         if (alphabet == null || alphabet.isEmpty()) {
             throw new IllegalArgumentException("Alphabet cannot be empty");
         }
+        requireValidUnicode(alphabet, "Alphabet");
         symbols = alphabet.codePoints().toArray();
         for (int i = 0; i < symbols.length; i++) {
             if (indices.putIfAbsent(symbols[i], i) != null) {
@@ -33,6 +34,7 @@ final class Alphabet {
     }
 
     String transform(String text, IntUnaryOperator operation) {
+        requireValidUnicode(text, "Text");
         StringBuilder result = new StringBuilder();
         text.codePoints().forEach(symbol -> {
             Integer index = indices.get(symbol);
@@ -42,5 +44,12 @@ final class Alphabet {
             result.appendCodePoint(index == null ? symbol : symbols[operation.applyAsInt(index)]);
         });
         return result.toString();
+    }
+
+    static void requireValidUnicode(String value, String name) {
+        if (value.codePoints().anyMatch(symbol -> symbol >= Character.MIN_SURROGATE
+                && symbol <= Character.MAX_SURROGATE)) {
+            throw new IllegalArgumentException(name + " contains an isolated surrogate");
+        }
     }
 }
