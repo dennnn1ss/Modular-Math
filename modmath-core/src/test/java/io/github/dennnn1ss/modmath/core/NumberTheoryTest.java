@@ -1,6 +1,8 @@
 package io.github.dennnn1ss.modmath.core;
 
 import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.LinkedList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,26 @@ class NumberTheoryTest {
                 NumberTheory.chineseRemainderTheorem(numbers(0, 3, 4), numbers(3, 4, 5)));
         assertEquals(BigInteger.valueOf(4),
                 NumberTheory.chineseRemainderTheorem(numbers(-1), numbers(5)));
+    }
+
+    @Test
+    void returnsTheStrictCrtPeriodAlongsideTheCanonicalRemainder() {
+        var result = NumberTheory.solveCoprimeChineseRemainder(
+                new LinkedList<>(numbers(-1, 3, 2)), new LinkedList<>(numbers(3, 5, 7)));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(23), BigInteger.valueOf(105)), result);
+        assertEquals(result.remainder(), NumberTheory.chineseRemainderTheorem(numbers(-1, 3, 2), numbers(3, 5, 7)));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(4), BigInteger.valueOf(5)),
+                NumberTheory.solveCoprimeChineseRemainder(numbers(-1), numbers(5)));
+    }
+
+    @Test
+    void preservesStrictCrtValidationOrder() {
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.solveCoprimeChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertEquals("Moduli must be pairwise coprime, but gcd(6, 9) != 1", error.getMessage());
+        var original = assertThrows(IllegalArgumentException.class,
+                () -> NumberTheory.chineseRemainderTheorem(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertEquals(error.getMessage(), original.getMessage());
     }
 
     @Test
@@ -61,6 +83,22 @@ class NumberTheoryTest {
                 () -> NumberTheory.solveChineseRemainder(numbers(), numbers()));
         assertThrows(InvalidModError.class,
                 () -> NumberTheory.solveChineseRemainder(numbers(1, 2, 3), numbers(6, 9, 1)));
+        assertThrows(IllegalArgumentException.class, () -> NumberTheory.solveChineseRemainder(
+                new LinkedList<>(Arrays.asList(BigInteger.ONE, BigInteger.TWO, null)),
+                new LinkedList<>(numbers(6, 9, 5))));
+    }
+
+    @Test
+    void supportsLinkedListsForBothCrtVariants() {
+        var remainders = new LinkedList<>(numbers(-1, 3, 2));
+        var coprime = new LinkedList<>(numbers(3, 5, 7));
+        assertEquals(NumberTheory.chineseRemainderTheorem(List.copyOf(remainders), List.copyOf(coprime)),
+                NumberTheory.chineseRemainderTheorem(remainders, coprime));
+        assertEquals(NumberTheory.solveChineseRemainder(List.copyOf(remainders), List.copyOf(coprime)),
+                NumberTheory.solveChineseRemainder(remainders, coprime));
+        assertEquals(new NumberTheory.CongruenceSolution(BigInteger.valueOf(14), BigInteger.valueOf(18)),
+                NumberTheory.solveChineseRemainder(new LinkedList<>(numbers(2, 5, 14)),
+                        new LinkedList<>(numbers(6, 9, 18))).orElseThrow());
     }
 
     @Test

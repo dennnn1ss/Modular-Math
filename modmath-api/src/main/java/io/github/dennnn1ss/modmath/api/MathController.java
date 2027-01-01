@@ -4,7 +4,6 @@ import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
 import jakarta.validation.Valid;
-import java.math.BigInteger;
 import java.util.Locale;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,6 +12,7 @@ import static io.github.dennnn1ss.modmath.api.ApiModels.*;
 
 @RestController
 public class MathController {
+
     @PostMapping("/op/add")
     public ModMathResponse add(@Valid @RequestBody Operation data) {
         return response(new ModInt(data.op1(), data.mod()).add(data.op2()));
@@ -54,6 +54,7 @@ public class MathController {
     }
 
     @PostMapping("/op/egcd")
+    @io.swagger.v3.oas.annotations.Operation(description = "Uses floor division. The returned gcd has the sign of op2 when op2 is nonzero, and of op1 when op2 is zero. The coefficients satisfy op1*x + op2*y = gcd.")
     public EgcdResponse egcd(@Valid @RequestBody IntOperation data) {
         var result = ModInt.egcd(data.op1(), data.op2());
         return new EgcdResponse(result.gcd(), result.x(), result.y());
@@ -61,9 +62,8 @@ public class MathController {
 
     @PostMapping("/op/crt")
     public CRTResponse crt(@Valid @RequestBody CRTRequest data) {
-        BigInteger result = NumberTheory.chineseRemainderTheorem(data.remainders(), data.moduli());
-        BigInteger modulus = data.moduli().stream().reduce(BigInteger.ONE, BigInteger::multiply);
-        return new CRTResponse(result, modulus);
+        var solution = NumberTheory.solveCoprimeChineseRemainder(data.remainders(), data.moduli());
+        return new CRTResponse(solution.remainder(), solution.period());
     }
 
     @PostMapping("/op/crt/generalized")
@@ -80,6 +80,11 @@ public class MathController {
 
     @PostMapping("/op/linear-system")
     public LinearSystemResponse linearSystem(@Valid @RequestBody LinearSystemRequest data) {
+        if (data.coefficients().size() > MAX_LINEAR_SYSTEM_DIMENSION
+                || data.coefficients().stream().anyMatch(row -> row.size() > MAX_LINEAR_SYSTEM_DIMENSION)) {
+            throw new IllegalArgumentException("Linear system must have at most "
+                    + MAX_LINEAR_SYSTEM_DIMENSION + " rows and columns");
+        }
         var solution = LinearSystems.solve(data.coefficients(), data.constants(), data.mod());
         return new LinearSystemResponse(solution.status().name().toLowerCase(Locale.ROOT),
                 solution.particular(), solution.basis());

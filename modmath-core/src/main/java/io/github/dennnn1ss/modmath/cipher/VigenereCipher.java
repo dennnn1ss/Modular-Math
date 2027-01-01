@@ -14,6 +14,7 @@ public final class VigenereCipher {
         if (keyword == null || keyword.isEmpty()) {
             throw new IllegalArgumentException("Keyword cannot be empty");
         }
+        Alphabet.requireValidUnicode(keyword, "Keyword");
         int[] symbols = keyword.codePoints().toArray();
         shifts = new int[symbols.length];
         for (int i = 0; i < symbols.length; i++) {

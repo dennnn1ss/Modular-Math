@@ -22,6 +22,8 @@ java -jar modmath-api/target/modmath-api-1.0.0-SNAPSHOT.jar
 ```
 
 On Windows PowerShell, use `./mvnw.cmd verify`. The same `java -jar` command starts the API.
+On Unix, the Maven Wrapper can unpack either the ZIP with `unzip` or the
+TAR.GZ with `tar`. Each archive is checked against its own SHA-256 digest.
 
 CI runs the Maven tests and checks both executable JARs. After building, you can run the packaged checks from the project root with `bash .github/scripts/smoke-test.sh`.
 
@@ -41,7 +43,7 @@ In plain-text mode, incompatible congruences print `no solution`. Invalid argume
 
 ### JSON output and batch input
 
-Put `--json` before a calculation command to get one JSON object. Successful
+Put `--json` before a calculation command to get one UTF-8 JSON object. Successful
 calculations return `{"result":...}`. Invalid arguments return
 `{"error":"..."}` and exit with code 2.
 
@@ -62,6 +64,7 @@ printf '%s\n' '[{"command":"inverse","args":["3","7"]},{"command":"linear","args
 
 Batch results follow input order. An invalid entry produces its own error and
 the other entries still run. If any entry fails, the process exits with code 2.
+Failure to write standard output or use the batch temporary file exits with code 1.
 An incompatible congruence is a valid calculation with a null result. An
 incompatible linear system has the status `inconsistent`.
 
@@ -91,6 +94,15 @@ var remainders = List.of(BigInteger.TWO, BigInteger.valueOf(3), BigInteger.TWO);
 var moduli = List.of(BigInteger.valueOf(3), BigInteger.valueOf(5), BigInteger.valueOf(7));
 System.out.println(NumberTheory.chineseRemainderTheorem(remainders, moduli)); // 23
 ```
+
+`ModInt.compareTo` compares residues within the same modulus. To sort values
+from different moduli, supply a comparator such as
+`Comparator.comparing(ModInt::mod).thenComparing(ModInt::value)`.
+
+`gcd` returns a nonnegative result. The extended algorithm `egcd` uses floor
+division and returns coefficients satisfying `a × x + b × y = gcd`. Its
+reported `gcd` has the sign of `b` when `b` is nonzero, or the sign of `a`
+when `b` is zero. This also applies to the CLI and REST extended GCD operations.
 
 ## REST API
 
@@ -124,7 +136,9 @@ curl -H 'Content-Type: application/json' \
 # {"result":"KHOOR"}
 ```
 
-The default alphabet is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`.
+The default alphabet is `ABCDEFGHIJKLMNOPQRSTUVWXYZ`. A custom alphabet must
+contain distinct Unicode code points. Text, alphabets, and Vigenère keywords
+must use valid Unicode characters. An isolated UTF-16 surrogate is rejected.
 
 The linear congruence endpoint solves `a × x ≡ b (mod mod)`. For
 `{"a":6,"b":8,"mod":14}` it returns `{"solution":{"remainder":6,"period":7}}`.
@@ -138,7 +152,9 @@ The generalized CRT endpoint accepts moduli that share factors. For
 
 The linear system endpoint solves `A × x ≡ b` for a prime modulus. Each row
 of `coefficients` is one equation and has one corresponding entry in
-`constants`. The Java entry point is `LinearSystems.solve`.
+`constants`. The HTTP endpoint accepts up to 128 rows and 128 columns and
+returns HTTP 400 for larger matrices. The Java entry point is
+`LinearSystems.solve`.
 
 ```sh
 curl -H 'Content-Type: application/json' \

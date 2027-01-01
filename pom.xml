@@ -25,6 +25,7 @@
 
     <properties>
         <java.version>21</java.version>
+        <project.build.outputTimestamp>2026-12-30T21:47:14Z</project.build.outputTimestamp>
         <springdoc.version>3.3.1</springdoc.version>
     </properties>
 </project>

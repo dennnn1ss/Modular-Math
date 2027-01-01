@@ -37,21 +37,117 @@ public final class LinearSystems {
         }
         int rows = coefficients.size();
         int columns = coefficients.get(0).size();
-        BigInteger[][] matrix = new BigInteger[rows][columns + 1];
-        for (int row = 0; row < rows; row++) {
-            List<BigInteger> values = coefficients.get(row);
-            if (values == null || values.size() != columns || constants.get(row) == null) {
+        boolean small = mod.bitLength() <= 31;
+        BigInteger[][] matrix = small ? null : new BigInteger[rows][columns + 1];
+        long[][] smallMatrix = small ? new long[rows][columns + 1] : null;
+        var constantIterator = constants.iterator();
+        int row = 0;
+        for (List<BigInteger> values : coefficients) {
+            BigInteger constant = constantIterator.next();
+            if (values == null || values.size() != columns || constant == null) {
                 throw new IllegalArgumentException("Matrix must be rectangular and entries must be nonnull");
             }
-            for (int column = 0; column < columns; column++) {
-                if (values.get(column) == null) {
+            int column = 0;
+            for (BigInteger value : values) {
+                if (value == null) {
                     throw new IllegalArgumentException("Matrix entries must be nonnull");
                 }
-                matrix[row][column] = values.get(column).mod(mod);
+                BigInteger normalized = value.mod(mod);
+                if (small) smallMatrix[row][column] = normalized.longValueExact();
+                else matrix[row][column] = normalized;
+                column++;
             }
-            matrix[row][columns] = constants.get(row).mod(mod);
+            BigInteger normalized = constant.mod(mod);
+            if (small) smallMatrix[row][columns] = normalized.longValueExact();
+            else matrix[row][columns] = normalized;
+            row++;
         }
 
+        List<Integer> pivots = small
+                ? reduceSmall(smallMatrix, mod) : reduceBig(matrix, mod);
+        MatrixEntry entry = small
+                ? (r, c) -> BigInteger.valueOf(smallMatrix[r][c])
+                : (r, c) -> matrix[r][c];
+
+        for (int r = pivots.size(); r < rows; r++) {
+            if (entry.get(r, columns).signum() != 0) {
+                return new Solution(Status.INCONSISTENT, List.of(), List.of());
+            }
+        }
+        BigInteger[] particular = new BigInteger[columns];
+        Arrays.fill(particular, BigInteger.ZERO);
+        boolean[] pivotColumns = new boolean[columns];
+        for (int r = 0; r < pivots.size(); r++) {
+            int pivot = pivots.get(r);
+            pivotColumns[pivot] = true;
+            particular[pivot] = entry.get(r, columns);
+        }
+        List<List<BigInteger>> basis = new ArrayList<>();
+        for (int column = 0; column < columns; column++) {
+            if (pivotColumns[column]) {
+                continue;
+            }
+            BigInteger[] direction = new BigInteger[columns];
+            Arrays.fill(direction, BigInteger.ZERO);
+            direction[column] = BigInteger.ONE;
+            for (int r = 0; r < pivots.size(); r++) {
+                direction[pivots.get(r)] = entry.get(r, column).negate().mod(mod);
+            }
+            basis.add(List.of(direction));
+        }
+        return new Solution(basis.isEmpty() ? Status.UNIQUE : Status.MULTIPLE, List.of(particular), basis);
+    }
+
+    // Every value is canonical. With p <= Integer.MAX_VALUE, a*b and
+    // a-b*c fit in a signed long, including during elimination.
+    private interface MatrixEntry {
+        BigInteger get(int row, int column);
+    }
+
+    private static List<Integer> reduceSmall(long[][] values, BigInteger mod) {
+        int rows = values.length;
+        int columns = values[0].length - 1;
+        long p = mod.longValueExact();
+        List<Integer> pivots = new ArrayList<>();
+        for (int column = 0; column < columns && pivots.size() < rows; column++) {
+            int pivotRow = pivots.size();
+            int selected = pivotRow;
+            while (selected < rows && values[selected][column] == 0) {
+                selected++;
+            }
+            if (selected == rows) {
+                continue;
+            }
+            long[] swapped = values[pivotRow];
+            values[pivotRow] = values[selected];
+            values[selected] = swapped;
+            long pivot = values[pivotRow][column];
+            long inverse = pivot == 1 ? 1 : BigInteger.valueOf(pivot).modInverse(mod).longValueExact();
+            values[pivotRow][column] = 1;
+            if (inverse != 1) {
+                for (int j = column + 1; j <= columns; j++) {
+                    values[pivotRow][j] = values[pivotRow][j] * inverse % p;
+                }
+            }
+            for (int r = 0; r < rows; r++) {
+                if (r == pivotRow || values[r][column] == 0) {
+                    continue;
+                }
+                long factor = values[r][column];
+                values[r][column] = 0;
+                for (int j = column + 1; j <= columns; j++) {
+                    long value = (values[r][j] - factor * values[pivotRow][j]) % p;
+                    values[r][j] = value < 0 ? value + p : value;
+                }
+            }
+            pivots.add(column);
+        }
+        return pivots;
+    }
+
+    private static List<Integer> reduceBig(BigInteger[][] matrix, BigInteger mod) {
+        int rows = matrix.length;
+        int columns = matrix[0].length - 1;
         List<Integer> pivots = new ArrayList<>();
         for (int column = 0; column < columns && pivots.size() < rows; column++) {
             int pivotRow = pivots.size();
@@ -66,7 +162,8 @@ public final class LinearSystems {
             matrix[pivotRow] = matrix[selected];
             matrix[selected] = swapped;
             BigInteger inverse = matrix[pivotRow][column].modInverse(mod);
-            for (int j = column; j <= columns; j++) {
+            matrix[pivotRow][column] = BigInteger.ONE;
+            for (int j = column + 1; j <= columns; j++) {
                 matrix[pivotRow][j] = matrix[pivotRow][j].multiply(inverse).mod(mod);
             }
             for (int row = 0; row < rows; row++) {
@@ -74,36 +171,14 @@ public final class LinearSystems {
                     continue;
                 }
                 BigInteger factor = matrix[row][column];
-                for (int j = column; j <= columns; j++) {
+                matrix[row][column] = BigInteger.ZERO;
+                for (int j = column + 1; j <= columns; j++) {
                     matrix[row][j] = matrix[row][j].subtract(factor.multiply(matrix[pivotRow][j])).mod(mod);
                 }
             }
             pivots.add(column);
         }
 
-        for (int row = pivots.size(); row < rows; row++) {
-            if (matrix[row][columns].signum() != 0) {
-                return new Solution(Status.INCONSISTENT, List.of(), List.of());
-            }
-        }
-        BigInteger[] particular = new BigInteger[columns];
-        Arrays.fill(particular, BigInteger.ZERO);
-        for (int row = 0; row < pivots.size(); row++) {
-            particular[pivots.get(row)] = matrix[row][columns];
-        }
-        List<List<BigInteger>> basis = new ArrayList<>();
-        for (int column = 0; column < columns; column++) {
-            if (pivots.contains(column)) {
-                continue;
-            }
-            BigInteger[] direction = new BigInteger[columns];
-            Arrays.fill(direction, BigInteger.ZERO);
-            direction[column] = BigInteger.ONE;
-            for (int row = 0; row < pivots.size(); row++) {
-                direction[pivots.get(row)] = matrix[row][column].negate().mod(mod);
-            }
-            basis.add(List.of(direction));
-        }
-        return new Solution(basis.isEmpty() ? Status.UNIQUE : Status.MULTIPLE, List.of(particular), basis);
+        return pivots;
     }
 }

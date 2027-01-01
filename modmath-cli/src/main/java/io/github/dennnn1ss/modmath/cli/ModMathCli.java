@@ -4,11 +4,15 @@ import io.github.dennnn1ss.modmath.core.LinearSystems;
 import io.github.dennnn1ss.modmath.core.ModInt;
 import io.github.dennnn1ss.modmath.core.ModIntException;
 import io.github.dennnn1ss.modmath.core.NumberTheory;
+import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.PushbackReader;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,10 +21,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonToken;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectWriter;
+import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Command-line access to the modular arithmetic library. */
@@ -50,8 +58,12 @@ public final class ModMathCli {
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final ObjectWriter BATCH_RESULT_WRITER = JSON.writer()
+            .without(SerializationFeature.FLUSH_AFTER_WRITE_VALUE);
 
-    private record Calculation(Object value, String display) {}
+    private record Calculation(Object value, Supplier<String> formatter) {
+        String display() { return formatter.get(); }
+    }
     private record ResultEnvelope(Object result) {}
     private record ErrorEnvelope(String error) {}
     private record SystemResult(String status, List<BigInteger> particular, List<List<BigInteger>> basis) {}
@@ -65,7 +77,7 @@ public final class ModMathCli {
         }
     }
 
-    /** Returns zero on success and two for invalid input. */
+    /** Returns zero on success, one on output failure, and two for invalid input. */
     public static int run(String[] args, PrintStream out, PrintStream err) {
         return run(args, System.in, out, err);
     }
@@ -75,7 +87,7 @@ public final class ModMathCli {
         if (args.length == 0 || (args.length == 1
                 && (args[0].equals("help") || args[0].equals("--help") || args[0].equals("-h")))) {
             out.print(HELP);
-            return 0;
+            return outputStatus(out, 0);
         }
         if (args[0].equals("batch")) {
             return batch(args, in, out);
@@ -84,17 +96,30 @@ public final class ModMathCli {
         String[] command = json ? Arrays.copyOfRange(args, 1, args.length) : args;
         try {
             Calculation result = calculate(command);
-            out.println(json ? JSON.writeValueAsString(new ResultEnvelope(result.value())) : result.display());
-            return 0;
+            if (json) {
+                return writeJsonLine(out, new ResultEnvelope(result.value()), 0);
+            }
+            out.println(result.display());
+            return outputStatus(out, 0);
         } catch (IllegalArgumentException | ModIntException exception) {
             if (json) {
-                out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
+                return writeJsonLine(out, new ErrorEnvelope(exception.getMessage()), 2);
             } else {
                 err.println("Error: " + exception.getMessage());
                 err.print(HELP);
             }
             return 2;
         }
+    }
+
+    private static int writeJsonLine(PrintStream out, Object value, int status) {
+        byte[] bytes = (JSON.writeValueAsString(value) + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
+        out.write(bytes, 0, bytes.length);
+        return outputStatus(out, status);
+    }
+
+    private static int outputStatus(PrintStream out, int status) {
+        return out.checkError() ? 1 : status;
     }
 
     private static Calculation calculate(String[] args) {
@@ -112,55 +137,187 @@ public final class ModMathCli {
         };
     }
 
-    private static int batch(String[] args, InputStream in, PrintStream out) {
-        try {
-            requireArguments(args, 1);
-            // Reading bytes leaves caller-owned stdin open.
-            byte[] bytes = args[1].equals("-") ? in.readAllBytes() : Files.readAllBytes(Path.of(args[1]));
-            String input = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            if (input.startsWith("\uFEFF")) {
-                input = input.substring(1);
-            }
-            JsonNode operations = JSON.readTree(input);
-            if (operations == null || !operations.isArray()) {
-                throw new IllegalArgumentException("Batch input must be a JSON array");
-            }
-            List<Object> results = new ArrayList<>();
-            int exitCode = 0;
-            for (JsonNode operation : operations) {
-                try {
-                    Calculation result = calculate(batchCommand(operation));
-                    results.add(new ResultEnvelope(result.value()));
-                } catch (IllegalArgumentException | ModIntException exception) {
-                    results.add(new ErrorEnvelope(exception.getMessage()));
-                    exitCode = 2;
-                }
-            }
-            out.println(JSON.writeValueAsString(results));
-            return exitCode;
-        } catch (IOException | JacksonException exception) {
-            out.println(JSON.writeValueAsString(new ErrorEnvelope("Could not read batch JSON")));
-            return 2;
-        } catch (IllegalArgumentException exception) {
-            out.println(JSON.writeValueAsString(new ErrorEnvelope(exception.getMessage())));
-            return 2;
+    interface SpoolFiles {
+        Path create() throws IOException;
+        OutputStream output(Path path) throws IOException;
+        InputStream input(Path path) throws IOException;
+        void delete(Path path) throws IOException;
+    }
+
+    private static final SpoolFiles SPOOL_FILES = new SpoolFiles() {
+        public Path create() throws IOException { return Files.createTempFile("modmath-batch-", ".json"); }
+        public OutputStream output(Path path) throws IOException { return Files.newOutputStream(path); }
+        public InputStream input(Path path) throws IOException { return Files.newInputStream(path); }
+        public void delete(Path path) throws IOException { Files.deleteIfExists(path); }
+    };
+
+    private static final class SpoolOutput extends FilterOutputStream {
+        boolean failed;
+        boolean closed;
+        SpoolOutput(OutputStream output) { super(output); }
+        @Override public void write(int value) throws IOException {
+            try { out.write(value); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void write(byte[] bytes, int offset, int length) throws IOException {
+            try { out.write(bytes, offset, length); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void flush() throws IOException {
+            try { out.flush(); } catch (IOException e) { failed = true; throw e; }
+        }
+        @Override public void close() throws IOException {
+            if (closed) return;
+            closed = true;
+            try { out.close(); } catch (IOException e) { failed = true; throw e; }
         }
     }
 
-    private static String[] batchCommand(JsonNode operation) {
-        if (!operation.isObject() || operation.size() != 2 || operation.get("command") == null
-                || !operation.get("command").isTextual() || operation.get("args") == null
-                || !operation.get("args").isArray()) {
+    private static int spoolError(PrintStream out) {
+        return writeJsonLine(out, new ErrorEnvelope("Could not write or read batch temporary file"), 1);
+    }
+
+    private static int batch(String[] args, InputStream in, PrintStream out) {
+        return batch(args, in, out, SPOOL_FILES);
+    }
+
+    static int batch(String[] args, InputStream in, PrintStream out, SpoolFiles files) {
+        Path spool = null;
+        SpoolOutput spoolOutput = null;
+        try {
+            requireArguments(args, 1);
+            try {
+                spool = files.create();
+            } catch (IOException exception) {
+                return spoolError(out);
+            }
+            InputStream source = args[1].equals("-") ? new FilterInputStream(in) {
+                @Override
+                public void close() {
+                    // The caller owns stdin.
+                }
+            } : Files.newInputStream(Path.of(args[1]));
+            int exitCode;
+            try (var reader = new PushbackReader(new InputStreamReader(source, StandardCharsets.UTF_8.newDecoder()), 1)) {
+                try {
+                    spoolOutput = new SpoolOutput(files.output(spool));
+                } catch (IOException exception) {
+                    return spoolError(out);
+                }
+                try (SpoolOutput output = spoolOutput;
+                     JsonGenerator generator = JSON.createGenerator(output)) {
+                    int first = reader.read();
+                    if (first != -1 && first != '\uFEFF') {
+                        reader.unread(first);
+                    }
+                    try (var parser = JSON.createParser(reader)) {
+                        if (parser.nextToken() != JsonToken.START_ARRAY) {
+                            throw new IllegalArgumentException("Batch input must be a JSON array");
+                        }
+                        exitCode = writeBatchResults(parser, generator);
+                        if (parser.nextToken() != null) {
+                            throw new IllegalArgumentException("Could not read batch JSON");
+                        }
+                    }
+                }
+            }
+            boolean published = false;
+            try (InputStream input = files.input(spool)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count == 0) continue;
+                    published = true;
+                    out.write(buffer, 0, count);
+                    if (out.checkError()) return 1;
+                }
+                published = true;
+                byte[] newline = System.lineSeparator().getBytes(StandardCharsets.UTF_8);
+                out.write(newline, 0, newline.length);
+                return outputStatus(out, exitCode);
+            } catch (IOException exception) {
+                return published ? 1 : spoolError(out);
+            }
+        } catch (IOException | JacksonException exception) {
+            if (spoolOutput != null && spoolOutput.failed) return spoolError(out);
+            return writeJsonLine(out, new ErrorEnvelope("Could not read batch JSON"), 2);
+        } catch (IllegalArgumentException exception) {
+            if (spoolOutput != null && spoolOutput.failed) return spoolError(out);
+            return writeJsonLine(out, new ErrorEnvelope(exception.getMessage()), 2);
+        } finally {
+            if (spool != null) {
+                try {
+                    files.delete(spool);
+                } catch (IOException exception) {
+                    spool.toFile().deleteOnExit();
+                }
+            }
+        }
+    }
+
+    private static int writeBatchResults(tools.jackson.core.JsonParser parser, JsonGenerator generator) {
+        int exitCode = 0;
+        generator.writeStartArray();
+        JsonToken token;
+        while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
+            if (token == null) {
+                throw new IllegalArgumentException("Could not read batch JSON");
+            }
+            Object result;
+            try {
+                Calculation calculation = calculate(batchCommand(parser, token));
+                result = new ResultEnvelope(calculation.value());
+            } catch (IllegalArgumentException | ModIntException exception) {
+                result = new ErrorEnvelope(exception.getMessage());
+                exitCode = 2;
+            }
+            BATCH_RESULT_WRITER.writeValue(generator, result);
+        }
+        generator.writeEndArray();
+        return exitCode;
+    }
+
+    private static String[] batchCommand(tools.jackson.core.JsonParser parser, JsonToken token) {
+        if (token != JsonToken.START_OBJECT) {
+            parser.skipChildren();
             throw new IllegalArgumentException("Each batch item must contain a command string and an args array");
         }
         List<String> command = new ArrayList<>();
-        command.add(operation.get("command").textValue());
-        for (JsonNode argument : operation.get("args")) {
-            if (!argument.isTextual()) {
-                throw new IllegalArgumentException("Batch arguments must be strings");
+        command.add(null);
+        boolean hasCommand = false;
+        boolean hasArgs = false;
+        boolean validArguments = true;
+        boolean knownFields = true;
+        int fields = 0;
+        while ((token = parser.nextToken()) != JsonToken.END_OBJECT) {
+            if (token != JsonToken.PROPERTY_NAME) {
+                throw new IllegalArgumentException("Could not read batch JSON");
             }
-            command.add(argument.textValue());
+            String name = parser.currentName();
+            fields++;
+            token = parser.nextToken();
+            if (token == null) throw new IllegalArgumentException("Could not read batch JSON");
+            if (name.equals("command") && token == JsonToken.VALUE_STRING) {
+                hasCommand = true;
+                command.set(0, parser.getText());
+            } else if (name.equals("args") && token == JsonToken.START_ARRAY) {
+                hasArgs = true;
+                while ((token = parser.nextToken()) != JsonToken.END_ARRAY) {
+                    if (token == null) throw new IllegalArgumentException("Could not read batch JSON");
+                    if (token == JsonToken.VALUE_STRING) {
+                        if (validArguments) command.add(parser.getText());
+                    } else {
+                        validArguments = false;
+                        parser.skipChildren();
+                    }
+                }
+            } else {
+                knownFields = false;
+                parser.skipChildren();
+            }
         }
+        if (!knownFields || fields != 2 || !hasCommand || !hasArgs) {
+            throw new IllegalArgumentException("Each batch item must contain a command string and an args array");
+        }
+        if (!validArguments) throw new IllegalArgumentException("Batch arguments must be strings");
         return command.toArray(String[]::new);
     }
 
@@ -168,7 +325,7 @@ public final class ModMathCli {
         requireArguments(args, 2);
         ModInt value = new ModInt(number(args[1]), number(args[2]));
         BigInteger result = (args[0].equals("inverse") ? value.inverse() : value).value();
-        return new Calculation(result, result.toString());
+        return new Calculation(result, result::toString);
     }
 
     private static Calculation binary(String[] args) {
@@ -183,7 +340,7 @@ public final class ModMathCli {
             case "pow" -> value.pow(operand);
             default -> throw new IllegalArgumentException("Unknown operation");
         };
-        return new Calculation(result.value(), result.value().toString());
+        return new Calculation(result.value(), () -> result.value().toString());
     }
 
     private static Calculation gcd(String[] args) {
@@ -192,10 +349,10 @@ public final class ModMathCli {
         BigInteger b = number(args[2]);
         if (args[0].equals("gcd")) {
             BigInteger result = ModInt.gcd(a, b);
-            return new Calculation(result, result.toString());
+            return new Calculation(result, result::toString);
         }
         var result = ModInt.egcd(a, b);
-        return new Calculation(result, "gcd=" + result.gcd() + " x=" + result.x() + " y=" + result.y());
+        return new Calculation(result, () -> "gcd=" + result.gcd() + " x=" + result.x() + " y=" + result.y());
     }
 
     private static Calculation linear(String[] args) {
@@ -211,12 +368,11 @@ public final class ModMathCli {
         var solution = LinearSystems.solve(coefficients, numbers(args[2]), number(args[3]));
         var value = new SystemResult(solution.status().name().toLowerCase(Locale.ROOT),
                 solution.particular(), solution.basis());
-        String display = switch (solution.status()) {
+        return new Calculation(value, () -> switch (solution.status()) {
             case UNIQUE -> "unique solution: " + solution.particular();
             case MULTIPLE -> "multiple solutions: particular=" + solution.particular() + " basis=" + solution.basis();
             case INCONSISTENT -> "no solution";
-        };
-        return new Calculation(value, display);
+        });
     }
 
     private static Calculation crt(String[] args) {
@@ -226,15 +382,13 @@ public final class ModMathCli {
         if (args[0].equals("crt-generalized")) {
             return formatSolution(NumberTheory.solveChineseRemainder(remainders, moduli));
         }
-        BigInteger remainder = NumberTheory.chineseRemainderTheorem(remainders, moduli);
-        BigInteger period = moduli.stream().reduce(BigInteger.ONE, BigInteger::multiply);
-        return formatSolution(Optional.of(new NumberTheory.CongruenceSolution(remainder, period)));
+        return formatSolution(Optional.of(NumberTheory.solveCoprimeChineseRemainder(remainders, moduli)));
     }
 
     private static Calculation formatSolution(Optional<NumberTheory.CongruenceSolution> solution) {
-        String display = solution.map(value -> "x = " + value.remainder() + " (mod " + value.period() + ")")
-                .orElse("no solution");
-        return new Calculation(solution.orElse(null), display);
+        return new Calculation(solution.orElse(null), () -> solution
+                .map(value -> "x = " + value.remainder() + " (mod " + value.period() + ")")
+                .orElse("no solution"));
     }
 
     private static void requireArguments(String[] args, int count) {

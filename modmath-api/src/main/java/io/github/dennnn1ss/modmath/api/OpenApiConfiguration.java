@@ -1,0 +1,123 @@
+package io.github.dennnn1ss.modmath.api;
+
+import io.swagger.v3.core.converter.ModelConverters;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.JsonSchema;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import java.util.List;
+import java.util.Set;
+import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import static io.github.dennnn1ss.modmath.api.ApiModels.MAX_LINEAR_SYSTEM_DIMENSION;
+
+@Configuration
+public class OpenApiConfiguration {
+    @Bean
+    OpenApiCustomizer documentApiContracts() {
+        return api -> {
+            if (api.getComponents() == null || api.getComponents().getSchemas() == null) {
+                return;
+            }
+            var schemas = api.getComponents().getSchemas();
+            Schema<?> response = schemas.get("LinearCongruenceResponse");
+            if (response != null && response.getProperties() != null) {
+                Schema<?> existing = (Schema<?>) response.getProperties().get("solution");
+                if (existing != null && existing.getAnyOf() == null) {
+                    response.addProperty("solution", new JsonSchema().anyOf(List.of(
+                            existing, new JsonSchema().types(Set.of("null")))));
+                }
+            }
+            Schema<?> request = schemas.get("LinearSystemRequest");
+            if (request != null && request.getProperties() != null) {
+                Schema<?> coefficients = (Schema<?>) request.getProperties().get("coefficients");
+                if (coefficients != null) {
+                    coefficients.setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                    if (coefficients.getItems() != null) {
+                        coefficients.getItems().setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                    }
+                }
+                Schema<?> constants = (Schema<?>) request.getProperties().get("constants");
+                if (constants != null) {
+                    constants.setMaxItems(MAX_LINEAR_SYSTEM_DIMENSION);
+                }
+            }
+            for (String name : List.of("Operation", "UnaryOperation", "IntOperation", "CRTRequest",
+                    "LinearCongruenceRequest", "LinearSystemRequest", "CaesarRequest", "AffineRequest")) {
+                documentIntegerInputs(schemas.get(name));
+            }
+            documentErrors(api);
+        };
+    }
+
+    private static void documentIntegerInputs(Schema<?> schema) {
+        if (schema == null) return;
+        if ("integer".equals(schema.getType()) || schema.getTypes() != null && schema.getTypes().contains("integer")) {
+            schema.setDescription("Canonical input is a JSON integer. The JSON mapper also accepts numeric strings, "
+                    + "integral numbers and booleans (true = 1, false = 0).");
+        }
+        if (schema.getProperties() != null) {
+            schema.getProperties().values().forEach(value -> documentIntegerInputs((Schema<?>) value));
+        }
+        documentIntegerInputs(schema.getItems());
+    }
+
+    private static void documentErrors(OpenAPI api) {
+        if (api.getPaths() == null || api.getComponents() == null) {
+            return;
+        }
+        boolean found = api.getPaths().entrySet().stream().anyMatch(entry ->
+                isMathOrCipherPath(entry.getKey()) && entry.getValue().getPost() != null);
+        if (!found) {
+            return;
+        }
+        Components components = api.getComponents();
+        var converters = ModelConverters.getInstance(true);
+        converters.readAll(ApiModels.ErrorResponse.class).forEach((name, schema) -> {
+            if (!components.getSchemas().containsKey(name)) components.addSchemas(name, schema);
+        });
+        converters.readAll(ApiExceptionHandler.ValidationResponse.class).forEach((name, schema) -> {
+            if (!components.getSchemas().containsKey(name)) components.addSchemas(name, schema);
+        });
+        api.getPaths().forEach((path, item) -> {
+            if (!isMathOrCipherPath(path) || item.getPost() == null) {
+                return;
+            }
+            var operation = item.getPost();
+            if (operation.getResponses() == null) {
+                operation.setResponses(new ApiResponses());
+            }
+            ApiResponse success = operation.getResponses().get("200");
+            if (success != null && success.getContent() != null) {
+                Content content = success.getContent();
+                MediaType generated = content.remove("*/*");
+                if (generated != null && !content.containsKey("application/json")) {
+                    content.addMediaType("application/json", generated);
+                }
+            }
+            operation.getResponses().addApiResponse("400", errorResponse(
+                    "Invalid mathematical operation or request values", "ErrorResponse"));
+            operation.getResponses().addApiResponse("422", errorResponse(
+                    "Request field validation failed or the JSON body could not be read", "ValidationResponse"));
+        });
+    }
+
+    private static boolean isMathOrCipherPath(String path) {
+        return path.startsWith("/op/") || path.startsWith("/crypto/");
+    }
+
+    private static ApiResponse errorResponse(String description, String schema) {
+        return new ApiResponse().description(description).content(new Content().addMediaType(
+                "application/json", new MediaType().schema(ref(schema))));
+    }
+
+    private static Schema<?> ref(String name) {
+        return new Schema<>().$ref("#/components/schemas/" + name);
+    }
+
+}
