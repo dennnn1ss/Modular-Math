@@ -1,2 +1,3 @@
 target/
 .env
+/modmath-core/.jqwik-database
