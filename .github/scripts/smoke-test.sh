@@ -2,13 +2,12 @@
 set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-cd "$repo_dir"
 
 find_jar() {
     local module=$1 jar
     local -a candidates=()
     shopt -s nullglob
-    for jar in "$module"/target/"$module"-*.jar; do
+    for jar in "$repo_dir/$module"/target/"$module"-*.jar; do
         case "$jar" in
             *-sources.jar|*-javadoc.jar|*-tests.jar) continue ;;
         esac
